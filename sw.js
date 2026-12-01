@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v56-dashboard-modelo-mieadi-cards-expansiveis';
+const CACHE_NAME = 'ad-midia-hub-cache-v57-tela-escalas-organizada';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
