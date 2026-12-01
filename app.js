@@ -230,7 +230,8 @@ function getLoggedInUser() {
   const email = state.authEmail.toLowerCase().trim();
   const isFernando = email === 'fernandosantanaferramentas@gmail.com' ||
                      email === 'fernandobritosantana@gmail.com' ||
-                     email === 'fernandobritossantana@gmail.com';
+                     email === 'fernandobritossantana@gmail.com' ||
+                     email === 'fernandosantana@gmail.com';
   if (isFernando) {
     const fMem = state.members.find(m => m.id === 'm1') || state.members.find(m => m.roleType === 'developer');
     if (fMem) return fMem;
@@ -376,7 +377,9 @@ async function syncFromCloud(silent = false) {
         normalizeLoadedState();
         saveLocalCacheOnly();
         state.cloudSyncStatus = 'synced';
-        if (!silent || !isUserEditingForm()) {
+        // Nunca re-renderizar a tela de login silenciosamente (evita apagar e-mail/senha digitados)
+        const isLogged = Boolean(state.authEmail && getLoggedInUser());
+        if (!silent || (isLogged && !isUserEditingForm())) {
           renderApp();
         }
       } else {
@@ -386,7 +389,8 @@ async function syncFromCloud(silent = false) {
       if (!silent) showToast('Banco em nuvem Vercel sincronizado entre todos os aparelhos!', 'emerald');
     } else {
       await pushToCloud();
-      if (!silent || !isUserEditingForm()) renderApp();
+      const isLogged = Boolean(state.authEmail && getLoggedInUser());
+      if (!silent || (isLogged && !isUserEditingForm())) renderApp();
     }
   } catch (err) {
     state.cloudSyncStatus = 'local';
@@ -894,6 +898,44 @@ function resetDemoData() {
 // AUTENTICAÇÃO VIA GMAIL & AUTO-CADASTRO EM NUVEM
 // ============================================================================
 
+function toggleLoginPasswordVisibility() {
+  const inp = document.getElementById('gmail-password-input');
+  const icon = document.getElementById('gmail-pass-eye-icon');
+  if (!inp) return;
+  const isPass = inp.type === 'password';
+  inp.type = isPass ? 'text' : 'password';
+  if (icon) {
+    icon.setAttribute('data-lucide', isPass ? 'eye-off' : 'eye');
+    if (window.lucide) window.lucide.createIcons();
+  }
+}
+
+async function fetchCloudMembersSilently() {
+  try {
+    const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), 3500) : null;
+    const res = await fetch(PRIMARY_CLOUD_API, {
+      cache: 'no-store',
+      signal: controller ? controller.signal : undefined
+    });
+    if (timer) clearTimeout(timer);
+    if (res.ok) {
+      const json = await res.json();
+      if (json && json.ok && json.data) {
+        if (Array.isArray(json.data.roles) && json.data.roles.length > 0) state.roles = json.data.roles;
+        if (Array.isArray(json.data.members) && json.data.members.length > 0) state.members = json.data.members;
+        if (Array.isArray(json.data.schedules)) state.schedules = json.data.schedules;
+        if (json.data.systemConfig && typeof json.data.systemConfig === 'object') {
+          state.systemConfig = mergeSystemConfig(json.data.systemConfig);
+          applySystemConfig();
+        }
+        normalizeLoadedState();
+        saveLocalCacheOnly();
+      }
+    }
+  } catch (_) {}
+}
+
 async function handleGmailLogin(e) {
   e.preventDefault();
   const input = document.getElementById('gmail-login-input');
@@ -902,40 +944,48 @@ async function handleGmailLogin(e) {
   const password = (passInput?.value || '').trim();
 
   if (!email || !email.includes('@')) {
-    showToast('Digite um endereço de e-mail Gmail válido.', 'rose');
+    showToast('Digite um endereço de e-mail Google (Gmail) válido.', 'rose');
     return;
   }
 
-  // First pull latest state from cloud so any member registered on another PC is found
-  await syncFromCloud(true);
+  const isFernando =
+    email === 'fernandosantanaferramentas@gmail.com' ||
+    email === 'fernandobritosantana@gmail.com' ||
+    email === 'fernandobritossantana@gmail.com' ||
+    email === 'fernandosantana@gmail.com';
 
-  const isFernando = email === 'fernandosantanaferramentas@gmail.com' ||
-                     email === 'fernandobritosantana@gmail.com' ||
-                     email === 'fernandobritossantana@gmail.com';
-
-  let matchedMember = null;
-  if (isFernando) {
-    matchedMember = state.members.find(m => m.id === 'm1') || state.members.find(m => m.roleType === 'developer');
-  }
-  if (!matchedMember) {
-    matchedMember = state.members.find(m =>
+  const findMatchedMember = () => {
+    if (isFernando) {
+      const devMem = state.members.find(m => m.id === 'm1') || state.members.find(m => m.roleType === 'developer');
+      if (devMem) return devMem;
+    }
+    return state.members.find(m =>
       (m.email || '').toLowerCase().trim() === email ||
-      (Array.isArray(m.secondaryEmails) && m.secondaryEmails.includes(email))
-    );
+      (Array.isArray(m.secondaryEmails) && m.secondaryEmails.map(s => String(s).toLowerCase().trim()).includes(email))
+    ) || null;
+  };
+
+  let matchedMember = findMatchedMember();
+
+  // Só busca na nuvem se não encontrou localmente (sem re-renderizar a tela de login!)
+  if (!matchedMember) {
+    await fetchCloudMembersSilently();
+    matchedMember = findMatchedMember();
   }
 
   if (!matchedMember) {
-    showToast('Este Gmail ainda não está cadastrado. Preencha seu cadastro abaixo ou peça ao Diretor Lucas Henrique.', 'amber');
+    showToast('Este Gmail ainda não está cadastrado. Preencha seu cadastro abaixo ou peça ao Diretor.', 'amber');
     toggleLoginRegisterView(true, email);
     return;
   }
 
   const expectedPass = matchedMember.password || 'midia123';
-  const passValid = password === expectedPass ||
-                    (isFernando && (password === '123456' || password === 'N@ndo201807' || password === 'midia123'));
+  const passValid =
+    password === expectedPass ||
+    (isFernando && (password === '123456' || password === 'N@ndo201807' || password === 'midia123'));
 
   if (!passValid) {
-    showToast('Senha incorreta! Verifique sua senha de acesso.', 'rose');
+    showToast('Senha incorreta! Verifique sua senha de acesso (toque no olho para conferir).', 'rose');
     return;
   }
 
@@ -943,10 +993,12 @@ async function handleGmailLogin(e) {
   state.activeMemberId = matchedMember.id;
   const isAdminOrDirector = isPrivilegedUser(matchedMember);
   state.mode = isAdminOrDirector ? 'director' : 'team';
-  state.activeTab = isAdminOrDirector ? 'schedules' : 'my_area';
+  state.activeTab = isAdminOrDirector ? 'dashboard' : 'my_area';
   saveLocalCacheOnly();
   renderApp();
   showToast(`Bem-vindo(a), ${matchedMember.name}! Acesso liberado.`, 'emerald');
+  // Sincroniza em segundo plano após já estar logado
+  syncFromCloud(true);
 }
 
 function toggleLoginRegisterView(showRegister, prefillEmail = '') {
@@ -9302,8 +9354,16 @@ function renderGmailLoginScreen() {
                   id="gmail-password-input"
                   type="password"
                   required
+                  autocomplete="current-password"
                   placeholder="Digite sua senha"
-                  class="w-full bg-slate-900/90 border border-slate-700 focus:border-amber-400 rounded-xl pl-10 pr-4 py-3 text-sm text-white focus:outline-none" />
+                  class="w-full bg-slate-900/90 border border-slate-700 focus:border-amber-400 rounded-xl pl-10 pr-11 py-3 text-sm text-white focus:outline-none" />
+                <button
+                  type="button"
+                  onclick="toggleLoginPasswordVisibility()"
+                  title="Mostrar ou ocultar senha"
+                  class="no-btn-scale absolute right-2.5 top-1/2 -translate-y-1/2 p-1.5 rounded-lg text-slate-400 hover:text-white transition">
+                  <i id="gmail-pass-eye-icon" data-lucide="eye" class="w-4 h-4"></i>
+                </button>
               </div>
             </div>
 
@@ -10652,6 +10712,7 @@ function renderDashboardTab() {
   const canManage = isPrivilegedUser(loggedUser) || isPrivilegedUser(effectiveUser);
   const canMark = canMarkAttendanceUser(effectiveUser);
   const isDirector = canManage && (state.mode === 'director' || effectiveUser?.roleType === 'leader');
+  const cfg = getSystemConfig();
 
   const nextSchedule = state.schedules[0] || null;
   const nextDate = nextSchedule ? formatDateBR(nextSchedule.date) : null;
@@ -10659,161 +10720,142 @@ function renderDashboardTab() {
   const nextTarget = nextSchedule ? getScheduleTargetPositions(nextSchedule) : 0;
   const totalSwaps = state.schedules.reduce((acc, s) => acc + s.assignments.filter(a => a.status === 'swap_requested').length, 0);
 
-  const bdayData = typeof getBirthdayData === 'function' ? getBirthdayData() : { birthdays: [] };
-  const bdayCount = Array.isArray(bdayData.birthdays) ? bdayData.birthdays.length : 0;
-  const rankings = typeof getRankingsList === 'function' ? getRankingsList() : [];
-  const topLeader = rankings[0] || null;
-  const evaluatedByRoleCount = state.members.filter(m => getMemberRolePerformance(m).bestRole !== null).length;
-
-  const todayLabel = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
+  const topEvaluated = state.members
+    .map(m => ({ member: m, perf: getMemberRolePerformance(m) }))
+    .filter(item => item.perf.bestRole !== null)
+    .sort((a, b) => b.perf.bestRole.avg - a.perf.bestRole.avg)
+    .slice(0, 6);
 
   return `
-    <div class="space-y-5 animate-view max-w-6xl mx-auto">
-      <!-- Topo Minimalista (Limpo e Compacto) -->
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
+    <div class="space-y-5 animate-view">
+      <!-- Cabeçalho Compacto do Dashboard -->
+      <div class="glass-panel rounded-2xl p-4 sm:p-5 border border-slate-800/90 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div>
-          <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white tracking-tight">
-            Dashboard
-          </h1>
-          <p class="text-xs text-slate-400 capitalize">${todayLabel} • Toque em um card para expandir detalhes</p>
+          <div class="flex items-center gap-2">
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white">
+              Dashboard Geral
+            </h1>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold badge-theme-amber">
+              ${escapeHTML(cfg.appName || 'AD MÍDIA HUB')}
+            </span>
+          </div>
+          <p class="text-xs text-slate-400 mt-0.5">
+            Visão geral da equipe, funções, próximo culto, aniversariantes, rendimento por função e ranking.
+          </p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-1.5">
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
           ${isDirector ? `
             <button
               type="button"
               onclick="openNewScheduleModal()"
-              class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs transition">
-              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
-              <span>Escala</span>
+              class="no-btn-scale flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
+              <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>
+              <span>Nova Escala</span>
             </button>
           ` : ''}
           ${canMark ? `
             <button
               type="button"
               onclick="openScanAttendanceModal()"
-              class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs transition">
+              class="no-btn-scale flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs shadow-sm transition">
               <i data-lucide="scan-line" class="w-3.5 h-3.5"></i>
-              <span>QR Code</span>
+              <span>Frequência QR</span>
             </button>
           ` : ''}
           <button
             type="button"
             onclick="setActiveTab('schedules')"
-            class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/80 font-semibold text-xs transition">
+            class="no-btn-scale flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-bold text-xs transition">
             <i data-lucide="calendar-check-2" class="w-3.5 h-3.5"></i>
-            <span>Escalas</span>
+            <span>Abrir Escalas</span>
           </button>
         </div>
       </div>
 
-      <!-- 4 Mini-Cards Minimalistas Clicáveis (Expande em Pop-up ao clicar) -->
-      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        <!-- Card 1: Equipe & Funções -->
-        <button
-          type="button"
-          onclick="openDashboardPopup('team_roles')"
-          class="no-btn-scale no-btn-upper glass-panel-interactive rounded-2xl p-4 text-left border border-slate-800/90 flex flex-col justify-between gap-3 group">
-          <div class="flex items-center justify-between w-full">
-            <span class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
-              <i data-lucide="users" class="w-4 h-4"></i>
-            </span>
-            <i data-lucide="maximize-2" class="w-3.5 h-3.5 text-slate-500 group-hover:text-amber-400 transition"></i>
-          </div>
-          <div>
-            <div class="text-2xl font-display font-extrabold text-white leading-none">${state.members.length}</div>
-            <div class="text-[11px] font-semibold text-slate-300 mt-1">Equipe & Funções</div>
-            <div class="text-[10px] text-slate-400 mt-0.5">${state.roles.length} posições ativas</div>
-          </div>
-        </button>
+      <!-- Resumo de Voluntários & Funções -->
+      ${renderVolunteersRolesStoryboard()}
 
-        <!-- Card 2: Próximo Culto -->
-        <button
-          type="button"
-          onclick="openDashboardPopup('next_schedule')"
-          class="no-btn-scale no-btn-upper glass-panel-interactive rounded-2xl p-4 text-left border border-slate-800/90 flex flex-col justify-between gap-3 group">
-          <div class="flex items-center justify-between w-full">
-            <span class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
-              <i data-lucide="calendar-check-2" class="w-4 h-4"></i>
-            </span>
-            ${totalSwaps > 0
-              ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold badge-theme-rose">${totalSwaps} troca</span>`
-              : `<i data-lucide="maximize-2" class="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 transition"></i>`}
-          </div>
-          <div class="min-w-0">
-            <div class="text-2xl font-display font-extrabold text-white leading-none">
-              ${nextSchedule ? `${nextSchedule.assignments.length}/${nextTarget}` : '0'}
+      <!-- Próximo Culto (Compacto e Direto) -->
+      ${nextSchedule ? `
+        <div class="glass-panel rounded-2xl p-4 sm:p-5 border border-slate-800/90 flex flex-col md:flex-row md:items-center justify-between gap-3.5">
+          <div class="flex items-center gap-3.5 min-w-0">
+            <div class="w-12 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/35 text-amber-300 flex flex-col items-center justify-center shrink-0">
+              <span class="text-[9px] font-bold uppercase">${nextDate.month}</span>
+              <span class="text-lg font-display font-extrabold leading-none my-0.5 text-white">${nextDate.day}</span>
+              <span class="text-[9px] text-slate-400">${nextDate.weekday.split('-')[0]}</span>
             </div>
-            <div class="text-[11px] font-semibold text-slate-300 mt-1 truncate">
-              ${nextSchedule ? escapeHTML(nextSchedule.title) : 'Próximo Culto'}
-            </div>
-            <div class="text-[10px] text-slate-400 mt-0.5">
-              ${nextDate ? `${nextDate.day} ${nextDate.month} • ${nextConfirmed} OK` : 'Sem escala ativa'}
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full badge-theme-cyan">Próximo Culto</span>
+                <span class="text-xs text-slate-400 font-semibold">${nextSchedule.callTime} chegada • ${nextSchedule.startTime} início</span>
+                ${totalSwaps > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full badge-theme-rose">${totalSwaps} pedido(s) de troca</span>` : ''}
+              </div>
+              <h2 class="text-base sm:text-lg font-display font-extrabold text-white mt-0.5 truncate">${escapeHTML(nextSchedule.title)}</h2>
+              <p class="text-xs text-slate-400">
+                <strong>${nextSchedule.assignments.length}/${nextTarget}</strong> escalados • <strong class="text-emerald-400">${nextConfirmed} confirmados</strong>
+              </p>
             </div>
           </div>
-        </button>
+          <button
+            type="button"
+            onclick="selectSchedule('${nextSchedule.id}'); setActiveTab('schedules');"
+            class="no-btn-scale px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition shrink-0">
+            Ver Escala Completa →
+          </button>
+        </div>
+      ` : ''}
 
-        <!-- Card 3: Aniversariantes -->
-        <button
-          type="button"
-          onclick="openDashboardPopup('birthdays')"
-          class="no-btn-scale no-btn-upper glass-panel-interactive rounded-2xl p-4 text-left border border-slate-800/90 flex flex-col justify-between gap-3 group">
-          <div class="flex items-center justify-between w-full">
-            <span class="w-8 h-8 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400">
-              <i data-lucide="cake" class="w-4 h-4"></i>
-            </span>
-            <i data-lucide="maximize-2" class="w-3.5 h-3.5 text-slate-500 group-hover:text-rose-400 transition"></i>
-          </div>
-          <div>
-            <div class="text-2xl font-display font-extrabold text-white leading-none">${bdayCount}</div>
-            <div class="text-[11px] font-semibold text-slate-300 mt-1">Aniversariantes</div>
-            <div class="text-[10px] text-slate-400 mt-0.5">${bdayCount > 0 ? 'Clique p/ parabenizar' : 'Nenhum esta semana'}</div>
-          </div>
-        </button>
-
-        <!-- Card 4: Ranking Top 5 -->
-        <button
-          type="button"
-          onclick="openDashboardPopup('ranking')"
-          class="no-btn-scale no-btn-upper glass-panel-interactive rounded-2xl p-4 text-left border border-slate-800/90 flex flex-col justify-between gap-3 group">
-          <div class="flex items-center justify-between w-full">
-            <span class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
-              <i data-lucide="trophy" class="w-4 h-4"></i>
-            </span>
-            <i data-lucide="maximize-2" class="w-3.5 h-3.5 text-slate-500 group-hover:text-amber-400 transition"></i>
-          </div>
-          <div class="min-w-0">
-            <div class="text-2xl font-display font-extrabold text-white leading-none">${topLeader ? `${topLeader.xp}` : '0'}</div>
-            <div class="text-[11px] font-semibold text-slate-300 mt-1 truncate">
-              ${topLeader ? `1º ${escapeHTML(topLeader.member.name.split(' ')[0])}` : 'Ranking Top 5'}
+      <!-- Melhores Rendimentos por Função (Compacto) -->
+      ${topEvaluated.length > 0 ? `
+        <div class="glass-panel rounded-2xl p-4 sm:p-5 border border-slate-800/90 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm sm:text-base font-display font-extrabold text-white flex items-center gap-2">
+                <i data-lucide="award" class="w-4 h-4 text-emerald-400"></i>
+                <span>Melhores Rendimentos por Função</span>
+              </h3>
+              <p class="text-[11px] text-slate-400">Baseado no histórico de avaliações por posição para ajudar na montagem da escala</p>
             </div>
-            <div class="text-[10px] text-slate-400 mt-0.5">XP líder • Ver pódio</div>
+            ${canManage ? `
+              <button
+                type="button"
+                onclick="setActiveTab('members')"
+                class="no-btn-scale px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold transition shrink-0">
+                Avaliar Equipe
+              </button>
+            ` : ''}
           </div>
-        </button>
-      </div>
-
-      <!-- Faixa Compacta: Rendimento por Função (Expande Pop-up) -->
-      <button
-        type="button"
-        onclick="openDashboardPopup('performance')"
-        class="no-btn-scale no-btn-upper w-full glass-panel-interactive rounded-2xl p-4 border border-slate-800/90 flex items-center justify-between gap-3 text-left group">
-        <div class="flex items-center gap-3 min-w-0">
-          <span class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
-            <i data-lucide="award" class="w-4 h-4"></i>
-          </span>
-          <div class="min-w-0">
-            <div class="text-xs sm:text-sm font-display font-bold text-white truncate">
-              Mapa de Melhor Rendimento por Função
-            </div>
-            <div class="text-[11px] text-slate-400 truncate">
-              ${evaluatedByRoleCount} voluntário(s) avaliado(s) por posição • Clique para abrir o histórico e escalar na melhor função
-            </div>
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+            ${topEvaluated.map(({ member, perf }) => `
+              <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
+                <div class="min-w-0">
+                  <div class="text-xs font-bold text-white truncate">${escapeHTML(member.name)}</div>
+                  <div class="text-[11px] text-emerald-300 font-semibold truncate">🏆 ${escapeHTML(perf.bestRole.roleName)}</div>
+                </div>
+                <div class="flex items-center gap-1.5 shrink-0">
+                  <span class="px-2 py-0.5 rounded-lg badge-theme-emerald text-xs font-display font-extrabold">★ ${perf.bestRole.avg.toFixed(1)}</span>
+                  ${canManage ? `
+                    <button
+                      type="button"
+                      onclick="openEvaluationModal('${member.id}', 'history')"
+                      title="Ver histórico completo"
+                      class="no-btn-scale p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
+                      <i data-lucide="bar-chart-2" class="w-3.5 h-3.5"></i>
+                    </button>
+                  ` : ''}
+                </div>
+              </div>
+            `).join('')}
           </div>
         </div>
-        <span class="px-2.5 py-1 rounded-lg bg-slate-800/90 text-[11px] font-bold text-slate-300 group-hover:text-amber-300 border border-slate-700 shrink-0 transition">
-          Expandir ↗
-        </span>
-      </button>
+      ` : ''}
+
+      <!-- Aniversariantes da Semana -->
+      ${renderBirthdayWidget()}
+
+      <!-- Ranking de Engajamento & Top 5 -->
+      ${renderTopRankingBanner()}
     </div>
   `;
 }
