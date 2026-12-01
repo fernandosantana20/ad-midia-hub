@@ -70,21 +70,18 @@ body {
   transition: background-color 0.22s ease, color 0.22s ease;
 }
 
-/* Fundo sutil e elegante no Modo Escuro */
+/* Fundo sutil e leve no Modo Escuro (sem background-attachment: fixed que trava rolagem mobile) */
 html.dark body {
   background-image: 
-    radial-gradient(circle at 15% 10%, rgba(245, 158, 11, 0.035), transparent 35%),
-    radial-gradient(circle at 85% 15%, rgba(14, 165, 233, 0.03), transparent 35%),
-    radial-gradient(circle at 50% 90%, rgba(99, 102, 241, 0.025), transparent 45%);
-  background-attachment: fixed;
+    radial-gradient(circle at 15% 8%, rgba(245, 158, 11, 0.035), transparent 35%),
+    radial-gradient(circle at 85% 12%, rgba(14, 165, 233, 0.03), transparent 35%);
 }
 
 /* Fundo limpo e suave no Modo Claro */
 html.light body {
   background-image: 
-    radial-gradient(circle at 15% 10%, rgba(245, 158, 11, 0.04), transparent 35%),
-    radial-gradient(circle at 85% 15%, rgba(14, 165, 233, 0.03), transparent 35%);
-  background-attachment: fixed;
+    radial-gradient(circle at 15% 8%, rgba(245, 158, 11, 0.04), transparent 35%),
+    radial-gradient(circle at 85% 12%, rgba(14, 165, 233, 0.03), transparent 35%);
 }
 
 h1, h2, h3, h4, .font-display {
@@ -92,31 +89,29 @@ h1, h2, h3, h4, .font-display {
   letter-spacing: -0.015em;
 }
 
-/* Painéis modernos e elegantes */
+/* Painéis modernos, elegantes e ultraleves (GPU-friendly para rolagem fluida 60fps) */
 .glass-panel {
-  background: var(--bg-card);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: var(--bg-card-solid);
   border: 1px solid var(--border-glass);
   box-shadow: var(--card-shadow);
   border-radius: 1.5rem;
-  transition: background-color 0.22s ease, border-color 0.22s ease, box-shadow 0.22s ease;
+  contain: layout style;
+  transition: background-color 0.18s ease, border-color 0.18s ease;
 }
 
 .glass-panel-interactive {
-  background: var(--bg-card);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: var(--bg-card-solid);
   border: 1px solid var(--border-glass);
   border-radius: 1.5rem;
   box-shadow: var(--card-shadow);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  contain: layout style;
+  transition: transform 0.16s ease, border-color 0.16s ease, background-color 0.16s ease;
 }
 
 .glass-panel-interactive:hover {
   background: var(--bg-card-hover);
   border-color: var(--border-hover);
-  transform: translateY(-2px);
+  transform: translateY(-1px);
   box-shadow: var(--card-shadow-hover);
 }
 

@@ -30,6 +30,7 @@ const DEFAULT_SYSTEM_CONFIG = {
   cardRadius: 'lg', // 'sm' | 'md' | 'lg'
   fontScale: 'md', // 'sm' | 'md' | 'lg'
   showCloudBadge: true,
+  googleClientId: '', // Google OAuth 2.0 Web Client ID (ex: xxxxx.apps.googleusercontent.com)
   messages: {
     groupHeader: '🔥 *ESCALA OFICIAL — {APP_NAME}* 🔥',
     groupFooter: '_Que Deus abençoe nosso ministério e culto!_ 🙌',
@@ -835,10 +836,19 @@ function saveLocalCacheOnly() {
   }
 }
 
+let _cloudPushTimer = null;
+function pushToCloudDebounced() {
+  if (_cloudPushTimer) clearTimeout(_cloudPushTimer);
+  _cloudPushTimer = setTimeout(() => {
+    _cloudPushTimer = null;
+    pushToCloud();
+  }, 350);
+}
+
 function saveData() {
   enforcePrivacyState();
   saveLocalCacheOnly();
-  pushToCloud();
+  pushToCloudDebounced();
 }
 
 function sortSchedules() {
@@ -999,6 +1009,171 @@ async function handleGmailLogin(e) {
   showToast(`Bem-vindo(a), ${matchedMember.name}! Acesso liberado.`, 'emerald');
   // Sincroniza em segundo plano após já estar logado
   syncFromCloud(true);
+}
+
+// ============================================================================
+// GOOGLE SIGN-IN OFICIAL (OAUTH 2.0) — SEM ALTERAR LOGINS EXISTENTES
+// ============================================================================
+
+function parseGoogleJwtPayload(token) {
+  try {
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length < 2) return null;
+    const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+    const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4);
+    const binary = atob(padded);
+    const bytes = Uint8Array.from(binary, c => c.charCodeAt(0));
+    const jsonStr = new TextDecoder('utf-8').decode(bytes);
+    return JSON.parse(jsonStr);
+  } catch (err) {
+    console.error('Erro ao decodificar token Google:', err);
+    return null;
+  }
+}
+
+async function handleGoogleCredentialResponse(response) {
+  const payload = parseGoogleJwtPayload(response?.credential);
+  if (!payload || !payload.email) {
+    showToast('Não foi possível validar sua conta Google. Tente novamente.', 'rose');
+    return;
+  }
+
+  const email = String(payload.email).toLowerCase().trim();
+  const googleName = (payload.name || email.split('@')[0]).trim();
+  const googlePicture = payload.picture || '';
+
+  const isFernando =
+    email === 'fernandosantanaferramentas@gmail.com' ||
+    email === 'fernandobritosantana@gmail.com' ||
+    email === 'fernandobritossantana@gmail.com' ||
+    email === 'fernandosantana@gmail.com';
+
+  const findExisting = () => {
+    if (isFernando) {
+      const devMem = state.members.find(m => m.id === 'm1') || state.members.find(m => m.roleType === 'developer');
+      if (devMem) return devMem;
+    }
+    return state.members.find(m =>
+      (m.email || '').toLowerCase().trim() === email ||
+      (Array.isArray(m.secondaryEmails) && m.secondaryEmails.map(s => String(s).toLowerCase().trim()).includes(email))
+    ) || null;
+  };
+
+  let member = findExisting();
+  if (!member) {
+    await fetchCloudMembersSilently();
+    member = findExisting();
+  }
+
+  let isNewGoogleUser = false;
+  if (member) {
+    // Mantém 100% intactos e-mail, senha, funções e XP existentes!
+    if (!member.photoUrl && googlePicture) {
+      member.photoUrl = googlePicture;
+      saveData();
+    }
+  } else {
+    // Novo usuário entrando pela primeira vez com Conta Google: cadastra automaticamente!
+    isNewGoogleUser = true;
+    const newId = `m_${Date.now()}`;
+    const slug = googleName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'USER';
+    member = {
+      id: newId,
+      name: googleName,
+      nickname: googleName.split(' ')[0],
+      email,
+      password: `g_${Math.random().toString(36).slice(2, 10)}`,
+      roleType: 'member',
+      title: 'Voluntário da Mídia (Conta Google)',
+      congregation: 'Templo Sede',
+      phone: '',
+      photoUrl: googlePicture,
+      skills: state.roles[0] ? [state.roles[0].id] : [],
+      availability: 'Disponível',
+      avatarColor: AVATAR_GRADIENTS[state.members.length % AVATAR_GRADIENTS.length],
+      qrToken: `ADMIDIA-${newId.toUpperCase()}-${slug}`,
+      historyParticipations: 0,
+      bonusXp: 0,
+      starRating: 0,
+      validatedBy: '',
+      attendanceLogs: [],
+      blockedDates: [],
+      evaluationHistory: [],
+      canMarkAttendance: false,
+      active: true,
+      createdAt: new Date().toISOString()
+    };
+    state.members.push(member);
+    saveData();
+  }
+
+  state.authEmail = member.email;
+  state.activeMemberId = member.id;
+  const isAdminOrDirector = isPrivilegedUser(member);
+  state.mode = isAdminOrDirector ? 'director' : 'team';
+  state.activeTab = isAdminOrDirector ? 'dashboard' : 'my_area';
+  saveLocalCacheOnly();
+  renderApp();
+  showToast(
+    isNewGoogleUser
+      ? `🎉 Bem-vindo(a), ${member.name}! Sua conta Google foi vinculada à equipe.`
+      : `✅ Bem-vindo(a), ${member.name}! Login via Google realizado.`,
+    'emerald'
+  );
+  syncFromCloud(true);
+}
+
+let _googleBtnInitRetries = 0;
+function initGoogleSignInWidget() {
+  const container = document.getElementById('google-oauth-btn-container');
+  const cfg = getSystemConfig();
+  const clientId = (cfg.googleClientId || '').trim();
+  if (!container || !clientId) return;
+
+  if (typeof window === 'undefined' || !window.google || !window.google.accounts || !window.google.accounts.id) {
+    if (_googleBtnInitRetries < 10) {
+      _googleBtnInitRetries += 1;
+      setTimeout(initGoogleSignInWidget, 350);
+    }
+    return;
+  }
+
+  _googleBtnInitRetries = 0;
+  try {
+    window.google.accounts.id.initialize({
+      client_id: clientId,
+      callback: handleGoogleCredentialResponse,
+      auto_select: false,
+      cancel_on_tap_outside: true
+    });
+    container.innerHTML = '';
+    window.google.accounts.id.renderButton(container, {
+      theme: state.theme === 'light' ? 'outline' : 'filled_black',
+      size: 'large',
+      type: 'standard',
+      shape: 'pill',
+      text: 'continue_with',
+      logo_alignment: 'left',
+      width: Math.min(360, Math.max(260, container.offsetWidth || 320))
+    });
+  } catch (err) {
+    console.warn('Erro ao inicializar Google Sign-In:', err);
+  }
+}
+
+function handleGoogleFallbackClick() {
+  const cfg = getSystemConfig();
+  const clientId = (cfg.googleClientId || '').trim();
+  if (clientId && window.google?.accounts?.id) {
+    try {
+      window.google.accounts.id.prompt();
+      return;
+    } catch (_) {}
+  }
+  showToast('Para ativar o popup OAuth do Google, cole o Google Client ID em Config. Sistema (Dev) — ou entre com seu Gmail e senha abaixo.', 'amber');
+  const inp = document.getElementById('gmail-login-input');
+  if (inp) inp.focus();
 }
 
 function toggleLoginRegisterView(showRegister, prefillEmail = '') {
@@ -9326,8 +9501,31 @@ function renderGmailLoginScreen() {
           </p>
         </div>
 
-        <!-- BOX 1: LOGIN GMAIL + SENHA -->
+        <!-- BOX 1: LOGIN CONTA GOOGLE (OAUTH) + GMAIL E SENHA -->
         <div id="gmail-login-box" class="space-y-4">
+          <!-- Botão Oficial Google Sign-In (Novos e Existentes) -->
+          <div class="space-y-2">
+            <div id="google-oauth-btn-container" class="flex justify-center">
+              <button
+                type="button"
+                onclick="handleGoogleFallbackClick()"
+                class="w-full py-2.5 px-4 rounded-full bg-white hover:bg-slate-100 text-slate-900 font-bold text-xs sm:text-sm shadow border border-slate-200 flex items-center justify-center gap-2.5 transition">
+                <svg class="w-4 h-4 shrink-0" viewBox="0 0 24 24">
+                  <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.7l3.1-3.1C17.3 1.8 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"/>
+                  <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"/>
+                  <path fill="#FBBC05" d="M5.3 14.8c-.2-.8-.4-1.8-.4-2.8s.2-2 .4-2.8L1.6 6.4C.6 8.4 0 10.6 0 12s.6 3.6 1.6 5.6l3.7-2.8z"/>
+                  <path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5l-3.7 2.8C3.5 19.9 7.4 23 12 23z"/>
+                </svg>
+                <span>Continuar com Conta Google</span>
+              </button>
+            </div>
+            <div class="flex items-center gap-2.5">
+              <div class="h-px flex-1 bg-slate-800"></div>
+              <span class="text-[10px] uppercase tracking-wider text-slate-500 font-bold">ou entre com e-mail e senha</span>
+              <div class="h-px flex-1 bg-slate-800"></div>
+            </div>
+          </div>
+
           <form onsubmit="handleGmailLogin(event)" class="space-y-3.5">
             <div>
               <label class="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
@@ -9614,6 +9812,22 @@ function handleSaveSystemBranding(event) {
   saveData();
   renderApp();
   showToast('✅ Identidade, nome e logo do sistema salvos e sincronizados na nuvem!', 'emerald');
+}
+
+function handleSaveGoogleAuthConfig(event) {
+  if (event) event.preventDefault();
+  if (!guardDeveloperAction()) return;
+  const cfg = getSystemConfig();
+  const input = document.getElementById('dev-cfg-google-client-id');
+  cfg.googleClientId = (input?.value || '').trim();
+  saveData();
+  renderApp();
+  showToast(
+    cfg.googleClientId
+      ? '✅ Google Sign-In OAuth 2.0 ativado e sincronizado na nuvem!'
+      : 'Google Client ID removido (login por Gmail e senha continua ativo).',
+    cfg.googleClientId ? 'emerald' : 'amber'
+  );
 }
 
 function handleUploadSystemLogo(event) {
@@ -10551,6 +10765,53 @@ function renderSystemSettingsTab() {
         </div>
 
       </div>
+
+      <!-- 5. LOGIN OFICIAL COM CONTA GOOGLE (OAUTH 2.0) -->
+      <div class="glass-panel rounded-3xl p-5 sm:p-6 border border-slate-800 space-y-4">
+        <div class="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-slate-800">
+          <div class="flex items-center gap-2.5">
+            <div class="w-9 h-9 rounded-xl bg-white/10 border border-slate-700 flex items-center justify-center">
+              <svg class="w-4 h-4" viewBox="0 0 24 24">
+                <path fill="#EA4335" d="M12 5c1.6 0 3 .6 4.1 1.7l3.1-3.1C17.3 1.8 14.8 1 12 1 7.4 1 3.5 3.6 1.6 7.4l3.7 2.8C6.2 7.2 8.9 5 12 5z"/>
+                <path fill="#4285F4" d="M23.5 12.3c0-.8-.1-1.6-.2-2.3H12v4.5h6.5c-.3 1.5-1.1 2.8-2.4 3.6l3.7 2.9c2.2-2 3.7-5 3.7-8.7z"/>
+                <path fill="#FBBC05" d="M5.3 14.8c-.2-.8-.4-1.8-.4-2.8s.2-2 .4-2.8L1.6 6.4C.6 8.4 0 10.6 0 12s.6 3.6 1.6 5.6l3.7-2.8z"/>
+                <path fill="#34A853" d="M12 23c3.2 0 6-1.1 8-3l-3.7-2.9c-1.1.7-2.5 1.2-4.3 1.2-3.1 0-5.8-2.1-6.7-5l-3.7 2.8C3.5 19.9 7.4 23 12 23z"/>
+              </svg>
+            </div>
+            <div>
+              <h2 class="text-base font-display font-extrabold text-white">5. Login com Conta Google (OAuth 2.0)</h2>
+              <p class="text-[11px] text-slate-400">Permite entrar com 1 clique via Google para usuários existentes e novos cadastros automáticos (sem alterar os logins já cadastrados)</p>
+            </div>
+          </div>
+          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-bold ${cfg.googleClientId ? 'badge-theme-emerald' : 'badge-theme-amber'}">
+            ${cfg.googleClientId ? '✓ OAuth Ativo' : 'Aguardando Client ID'}
+          </span>
+        </div>
+
+        <form onsubmit="handleSaveGoogleAuthConfig(event)" class="grid grid-cols-1 lg:grid-cols-12 gap-4 items-end">
+          <div class="lg:col-span-9">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">
+              Google OAuth 2.0 Web Client ID
+            </label>
+            <input
+              id="dev-cfg-google-client-id"
+              type="text"
+              value="${escapeHTML(cfg.googleClientId || '')}"
+              placeholder="Ex: 123456789012-abcdefg.apps.googleusercontent.com"
+              class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs font-mono text-white focus:outline-none focus:border-amber-400" />
+            <p class="text-[11px] text-slate-400 mt-1.5">
+              No <strong>Google Cloud Console → APIs & Serviços → Credenciais → ID do Cliente OAuth (Aplicativo da Web)</strong>, adicione em <em>Origens JavaScript autorizadas</em>: <code class="px-1.5 py-0.5 rounded">https://ad-midia-hub.vercel.app</code> e cole o Client ID acima.
+            </p>
+          </div>
+          <div class="lg:col-span-3 flex justify-end">
+            <button
+              type="submit"
+              class="w-full lg:w-auto px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
+              Salvar Google Auth
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   `;
 }
@@ -10874,6 +11135,7 @@ function renderApp() {
   if (!state.authEmail || !getLoggedInUser()) {
     root.innerHTML = renderGmailLoginScreen();
     if (window.lucide) window.lucide.createIcons();
+    initGoogleSignInWidget();
     return;
   }
 

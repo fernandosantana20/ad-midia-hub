@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER OFFLINE-FIRST (PWA)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v51-login-google-corrigido-dashboard-compacto';
+const CACHE_NAME = 'ad-midia-hub-cache-v52-google-oauth-performance-leve';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -44,7 +44,7 @@ self.addEventListener('activate', event => {
 
 self.addEventListener('fetch', event => {
   if (event.request.method !== 'GET') return;
-  if (event.request.url.includes('/api/state')) return;
+  if (event.request.url.includes('/api/state') || event.request.url.includes('accounts.google.com')) return;
 
   event.respondWith(
     caches.match(event.request).then(cachedResponse => {
