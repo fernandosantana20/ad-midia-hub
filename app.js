@@ -30,7 +30,7 @@ const DEFAULT_SYSTEM_CONFIG = {
   cardRadius: 'lg', // 'sm' | 'md' | 'lg'
   fontScale: 'md', // 'sm' | 'md' | 'lg'
   showCloudBadge: true,
-  googleClientId: '', // Google OAuth 2.0 Web Client ID (ex: xxxxx.apps.googleusercontent.com)
+  googleClientId: '706220369539-9vi2bu34abm8eem9rtj8iijlks5sv40j.apps.googleusercontent.com',
   messages: {
     groupHeader: '🔥 *ESCALA OFICIAL — {APP_NAME}* 🔥',
     groupFooter: '_Que Deus abençoe nosso ministério e culto!_ 🙌',
@@ -46,6 +46,9 @@ function mergeSystemConfig(raw) {
   const base = JSON.parse(JSON.stringify(DEFAULT_SYSTEM_CONFIG));
   if (!raw || typeof raw !== 'object') return base;
   const merged = Object.assign({}, base, raw);
+  if (!merged.googleClientId || !String(merged.googleClientId).trim()) {
+    merged.googleClientId = base.googleClientId;
+  }
   merged.messages = Object.assign({}, base.messages, (raw.messages && typeof raw.messages === 'object') ? raw.messages : {});
   return merged;
 }
