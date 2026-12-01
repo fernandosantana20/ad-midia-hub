@@ -8802,19 +8802,45 @@ function renderMembersTab() {
                   ${renderStarRatingWidget(member, canManage)}
                 </div>
 
-                <!-- Skills badges -->
+                <!-- Skills badges (clicáveis para avaliar diretamente por função) -->
                 <div class="mt-3">
-                  <span class="text-[10px] uppercase tracking-wider text-slate-400 block mb-1.5">Funções Habilitadas:</span>
+                  <span class="text-[10px] uppercase tracking-wider text-slate-400 block mb-1.5">
+                    ${canManage ? 'Funções Habilitadas (clique para avaliar por função):' : 'Funções Habilitadas:'}
+                  </span>
                   <div class="flex flex-wrap gap-1.5">
-                    ${member.skills.map(skillId => {
-                      const role = getRoleById(skillId);
-                      return `
-                        <span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border ${role.badgeClass}">
-                          <i data-lucide="${role.icon}" class="w-3 h-3"></i>
-                          ${role.shortName}
-                        </span>
-                      `;
-                    }).join('')}
+                    ${(() => {
+                      const perf = getMemberRolePerformance(member);
+                      const perfById = {};
+                      perf.byRole.forEach(p => { perfById[p.roleId] = p; });
+                      return member.skills.map(skillId => {
+                        const role = getRoleById(skillId);
+                        const rp = perfById[skillId];
+                        const isBest = perf.bestRole && perf.bestRole.roleId === skillId;
+                        const scoreLabel = rp
+                          ? `<span class="ml-1 px-1.5 py-0.2 rounded bg-black/30 font-extrabold ${isBest ? 'text-emerald-300' : 'text-amber-300'}">${isBest ? '🏆 ' : '★ '}${rp.avg.toFixed(1)}</span>`
+                          : (canManage ? `<span class="ml-1 opacity-75 text-[10px]">• ★</span>` : '');
+                        if (canManage) {
+                          return `
+                            <button
+                              type="button"
+                              onclick="openEvaluationModal('${member.id}', 'role', '${skillId}')"
+                              title="Clique para avaliar ${escapeHTML(member.name)} na função ${escapeHTML(role.shortName)}"
+                              class="no-btn-scale inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-lg border hover:brightness-110 active:scale-95 transition cursor-pointer ${role.badgeClass}">
+                              <i data-lucide="${role.icon}" class="w-3 h-3"></i>
+                              <span>${escapeHTML(role.shortName)}</span>
+                              ${scoreLabel}
+                            </button>
+                          `;
+                        }
+                        return `
+                          <span class="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-lg border ${role.badgeClass}">
+                            <i data-lucide="${role.icon}" class="w-3 h-3"></i>
+                            <span>${escapeHTML(role.shortName)}</span>
+                            ${scoreLabel}
+                          </span>
+                        `;
+                      }).join('');
+                    })()}
                   </div>
                 </div>
               </div>
