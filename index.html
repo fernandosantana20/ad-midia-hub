@@ -810,47 +810,104 @@
     </div>
   </div>
 
-  <!-- MODAL: AVALIAÇÃO TÉCNICA DO VOLUNTÁRIO (0 A 10 ESTRELAS) -->
-  <div id="modal-evaluate" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4">
-    <div class="glass-panel rounded-3xl max-w-md w-full p-6 border border-amber-500/40 animate-view space-y-5">
+  <!-- MODAL: AVALIAÇÃO TÉCNICA DO VOLUNTÁRIO (GERAL + POR FUNÇÃO + HISTÓRICO DE RENDIMENTO) -->
+  <div id="modal-evaluate" class="hidden fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+    <div class="glass-panel rounded-3xl max-w-xl w-full p-5 sm:p-6 border border-amber-500/40 animate-view space-y-4 max-h-[92vh] overflow-y-auto">
       <div class="flex items-center justify-between pb-3 border-b border-slate-800">
         <div class="flex items-center gap-2.5">
           <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-300">
             <i data-lucide="star" class="w-5 h-5"></i>
           </div>
           <div>
-            <h3 class="text-base font-display font-extrabold text-white">Avaliar & Validar Voluntário</h3>
-            <p class="text-xs text-slate-400">Exclusivo Diretor Geral, Líder & Desenvolvedor</p>
+            <h3 class="text-base font-display font-extrabold text-white">Avaliação & Rendimento do Voluntário</h3>
+            <p class="text-[11px] text-slate-400">Avaliação Geral, por Função Exercida e Histórico de Melhor Posição</p>
           </div>
         </div>
-        <button onclick="closeEvaluationModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white">
+        <button type="button" onclick="closeEvaluationModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white">
           <i data-lucide="x" class="w-4 h-4"></i>
         </button>
       </div>
 
-      <form onsubmit="handleSaveEvaluation(event)" class="space-y-4">
-        <input id="eval-member-id" type="hidden" />
-        <input id="eval-score-input" type="hidden" value="0" />
-
-        <div class="p-4 rounded-2xl bg-slate-900/80 border border-slate-800 flex items-center justify-between">
-          <div>
-            <span class="text-[10px] uppercase tracking-wider text-cyan-400 font-bold block">Voluntário Avaliado</span>
-            <h4 id="eval-member-name" class="text-lg font-display font-extrabold text-white">Nome</h4>
-            <p id="eval-member-title" class="text-xs text-slate-400">Cargo</p>
-          </div>
-          <span id="eval-score-label" class="px-3 py-1.5 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 font-display font-extrabold text-base">
+      <!-- Cabeçalho do Voluntário + Melhor Posição -->
+      <div class="p-3.5 rounded-2xl bg-slate-900/80 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+        <div class="min-w-0">
+          <span class="text-[10px] uppercase tracking-wider text-amber-400 font-bold block">Voluntário Avaliado</span>
+          <h4 id="eval-member-name" class="text-base sm:text-lg font-display font-extrabold text-white truncate">Nome</h4>
+          <p id="eval-member-title" class="text-[11px] text-slate-400 truncate">Cargo</p>
+        </div>
+        <div class="flex flex-col items-end gap-1">
+          <span id="eval-score-label" class="px-3 py-1 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 font-display font-extrabold text-sm">
             ★ 0 / 10
           </span>
+          <span id="eval-best-role-pill" class="hidden px-2.5 py-0.5 rounded-full text-[10px] font-bold badge-theme-emerald">
+            🏆 Melhor: —
+          </span>
+        </div>
+      </div>
+
+      <!-- Abas Internas do Modal -->
+      <div class="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-900/90 border border-slate-800">
+        <button
+          id="eval-tab-btn-general"
+          type="button"
+          onclick="switchEvaluationModalTab('general')"
+          class="no-btn-scale py-2 px-2 rounded-xl text-xs font-bold transition bg-amber-500 text-slate-950">
+          ⭐ Geral
+        </button>
+        <button
+          id="eval-tab-btn-role"
+          type="button"
+          onclick="switchEvaluationModalTab('role')"
+          class="no-btn-scale py-2 px-2 rounded-xl text-xs font-bold transition text-slate-400 hover:text-white">
+          🎯 Por Função
+        </button>
+        <button
+          id="eval-tab-btn-history"
+          type="button"
+          onclick="switchEvaluationModalTab('history')"
+          class="no-btn-scale py-2 px-2 rounded-xl text-xs font-bold transition text-slate-400 hover:text-white">
+          📊 Histórico
+        </button>
+      </div>
+
+      <input id="eval-member-id" type="hidden" />
+      <input id="eval-mode-input" type="hidden" value="general" />
+      <input id="eval-score-input" type="hidden" value="0" />
+
+      <!-- CONTEÚDO: FORMULÁRIO (GERAL OU POR FUNÇÃO) -->
+      <form id="eval-form-section" onsubmit="handleSaveEvaluation(event)" class="space-y-4">
+        <!-- Seletor de Função (visível apenas na aba Por Função) -->
+        <div id="eval-role-selector-wrap" class="hidden space-y-1.5">
+          <label class="block text-xs font-bold uppercase tracking-wider text-amber-300">
+            Função Exercida na Escala *
+          </label>
+          <select
+            id="eval-role-select"
+            onchange="handleEvalRoleSelectChange()"
+            class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm text-white focus:outline-none focus:border-amber-400">
+          </select>
+          <p id="eval-role-current-avg" class="text-[11px] text-slate-400"></p>
         </div>
 
         <div>
-          <label class="block text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">
-            Selecione a Nota de Validação (0 a 10 Estrelas):
+          <label id="eval-stars-title" class="block text-xs font-bold uppercase tracking-wider text-amber-300 mb-2">
+            Nota de Avaliação Geral (0 a 10 Estrelas):
           </label>
           <div id="eval-stars-interactive" class="grid grid-cols-6 sm:grid-cols-11 gap-1.5"></div>
-          <p class="text-[11px] text-slate-400 mt-2">
-            Cada estrela concede <strong>+30 XP</strong> automáticos no Ranking de Gamificação e valida o voluntário nas escalas.
+          <p id="eval-stars-hint" class="text-[11px] text-slate-400 mt-2">
+            A avaliação geral concede <strong>+30 XP</strong> por estrela no Ranking e valida o voluntário nas escalas.
           </p>
+        </div>
+
+        <div>
+          <label class="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1.5">
+            Observação / Feedback do Rendimento (Opcional)
+          </label>
+          <textarea
+            id="eval-note-input"
+            rows="2"
+            placeholder="Ex: Excelente agilidade nos cortes, ótimo enquadramento, pontualidade impecável..."
+            class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 py-2 text-xs sm:text-sm text-white focus:outline-none focus:border-amber-400"></textarea>
         </div>
 
         <div class="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-800">
@@ -858,15 +915,29 @@
             type="button"
             onclick="closeEvaluationModal()"
             class="px-4 py-2.5 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold hover:bg-slate-700">
-            Cancelar
+            Fechar
           </button>
           <button
+            id="eval-submit-btn"
             type="submit"
             class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 text-xs font-bold shadow-sm transition">
-            Salvar Avaliação
+            Salvar Avaliação Geral
           </button>
         </div>
       </form>
+
+      <!-- CONTEÚDO: DESEMPENHO POR FUNÇÃO & HISTÓRICO COMPLETO -->
+      <div id="eval-history-section" class="hidden space-y-4">
+        <div id="eval-history-content" class="space-y-4"></div>
+        <div class="flex items-center justify-end pt-3 border-t border-slate-800">
+          <button
+            type="button"
+            onclick="closeEvaluationModal()"
+            class="px-5 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition">
+            Fechar
+          </button>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -1291,6 +1362,37 @@
           onclick="closeInstallPwaModal()"
           class="px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
           Entendi
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: POP-UP EXPANSÍVEL DO DASHBOARD MINIMALISTA -->
+  <div id="modal-dashboard-popup" onclick="if(event.target === this) closeDashboardPopup()" class="hidden fixed inset-0 z-[75] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+    <div class="glass-panel rounded-3xl max-w-4xl w-full p-5 sm:p-6 border border-slate-700/80 animate-view space-y-4 max-h-[90vh] overflow-y-auto">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div id="dashboard-popup-icon" class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+            <i data-lucide="layout-dashboard" class="w-5 h-5"></i>
+          </div>
+          <div class="min-w-0">
+            <h3 id="dashboard-popup-title" class="text-base sm:text-lg font-display font-extrabold text-white truncate">Detalhes</h3>
+            <p id="dashboard-popup-subtitle" class="text-[11px] text-slate-400 truncate">Informações expandidas do Dashboard</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeDashboardPopup()" class="p-2 rounded-xl bg-slate-800 text-slate-400 hover:text-white transition shrink-0">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div id="dashboard-popup-body" class="space-y-4"></div>
+
+      <div class="flex items-center justify-end pt-3 border-t border-slate-800">
+        <button
+          type="button"
+          onclick="closeDashboardPopup()"
+          class="px-5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-xs font-bold transition">
+          Fechar
         </button>
       </div>
     </div>

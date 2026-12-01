@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER OFFLINE-FIRST (PWA)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v49-aba-exclusiva-dashboard-visao-limpa';
+const CACHE_NAME = 'ad-midia-hub-cache-v50-avaliacao-por-funcao-dashboard-minimalista-popups';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

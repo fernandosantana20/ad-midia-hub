@@ -456,7 +456,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           'modal-scan-attendance',
           'modal-image-cropper',
           'modal-adjust-schedule',
-          'modal-install-pwa'
+          'modal-install-pwa',
+          'modal-dashboard-popup'
         ];
         modalIds.forEach(id => {
           const el = document.getElementById(id);
@@ -741,6 +742,9 @@ function normalizeLoadedState() {
     }
     if (!Array.isArray(m.blockedDates)) {
       m.blockedDates = [];
+    }
+    if (!Array.isArray(m.evaluationHistory)) {
+      m.evaluationHistory = [];
     }
     if (m.id === 'm22' && (!m.roleType || m.roleType === 'member')) {
       m.roleType = 'leader';
@@ -1131,10 +1135,66 @@ function getRoleTypeBadge(roleType) {
 }
 
 // ============================================================================
-// VALIDAÇÃO TÉCNICA POR ESTRELAS (0 A 10 — EXCLUSIVO LÍDER / DIRETOR / DEV)
+// AVALIAÇÃO TÉCNICA GERAL & POR FUNÇÃO + HISTÓRICO DE RENDIMENTO
 // ============================================================================
 
-function setMemberStarRating(memberId, ratingValue) {
+function getMemberRolePerformance(member) {
+  const history = Array.isArray(member?.evaluationHistory) ? member.evaluationHistory : [];
+  const roleMap = {};
+  let generalCount = 0;
+
+  history.forEach(entry => {
+    if (entry.type === 'role' && entry.roleId) {
+      if (!roleMap[entry.roleId]) {
+        const roleObj = getRoleById(entry.roleId);
+        roleMap[entry.roleId] = {
+          roleId: entry.roleId,
+          roleName: roleObj?.shortName || entry.roleName || entry.roleId,
+          fullName: roleObj?.name || entry.roleName || entry.roleId,
+          sum: 0,
+          count: 0,
+          lastScore: 0,
+          lastDate: ''
+        };
+      }
+      const bucket = roleMap[entry.roleId];
+      const sc = Number(entry.score) || 0;
+      bucket.sum += sc;
+      bucket.count += 1;
+      if (!bucket.lastDate || (entry.date && entry.date >= bucket.lastDate)) {
+        bucket.lastDate = entry.date || '';
+        bucket.lastScore = sc;
+      }
+    } else if (entry.type === 'general') {
+      generalCount += 1;
+    }
+  });
+
+  const byRole = Object.values(roleMap)
+    .map(b => ({
+      roleId: b.roleId,
+      roleName: b.roleName,
+      fullName: b.fullName,
+      avg: b.count > 0 ? Number((b.sum / b.count).toFixed(1)) : 0,
+      lastScore: b.lastScore,
+      count: b.count,
+      lastDate: b.lastDate
+    }))
+    .sort((a, b) => {
+      if (b.avg !== a.avg) return b.avg - a.avg;
+      if (b.count !== a.count) return b.count - a.count;
+      return b.lastScore - a.lastScore;
+    });
+
+  return {
+    byRole,
+    bestRole: byRole.length > 0 ? byRole[0] : null,
+    generalCount,
+    totalCount: history.length
+  };
+}
+
+function setMemberStarRating(memberId, ratingValue, note = '') {
   const logged = getLoggedInUser();
   if (!isPrivilegedUser(logged)) {
     showToast('Apenas o Diretor Geral, Líder ou Desenvolvedor podem avaliar e validar voluntários.', 'rose');
@@ -1146,35 +1206,102 @@ function setMemberStarRating(memberId, ratingValue) {
   const score = Math.max(0, Math.min(10, Number(ratingValue) || 0));
   member.starRating = score;
   member.validatedBy = logged?.name || 'Direção';
+  if (!Array.isArray(member.evaluationHistory)) member.evaluationHistory = [];
+  member.evaluationHistory.unshift({
+    id: `ev_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    type: 'general',
+    roleId: null,
+    roleName: 'Avaliação Geral',
+    score,
+    note: (note || '').trim(),
+    date: new Date().toISOString(),
+    evaluatedBy: logged?.name || 'Direção'
+  });
+
   saveData();
   renderApp();
-  showToast(`Validação de ${member.name} atualizada para ★ ${score}/10!`, 'amber');
+  showToast(`Avaliação Geral de ${member.name} registrada: ★ ${score}/10!`, 'amber');
+}
+
+function addMemberRoleEvaluation(memberId, roleId, ratingValue, note = '') {
+  const logged = getLoggedInUser();
+  if (!isPrivilegedUser(logged)) {
+    showToast('Apenas o Diretor Geral, Líder ou Desenvolvedor podem avaliar por função.', 'rose');
+    return;
+  }
+  const member = getMemberById(memberId);
+  if (!member || !roleId) return;
+
+  const roleObj = getRoleById(roleId);
+  const score = Math.max(0, Math.min(10, Number(ratingValue) || 0));
+  if (!Array.isArray(member.evaluationHistory)) member.evaluationHistory = [];
+
+  member.evaluationHistory.unshift({
+    id: `ev_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+    type: 'role',
+    roleId,
+    roleName: roleObj?.shortName || roleObj?.name || roleId,
+    score,
+    note: (note || '').trim(),
+    date: new Date().toISOString(),
+    evaluatedBy: logged?.name || 'Direção'
+  });
+
+  if (!member.validatedBy) {
+    member.validatedBy = logged?.name || 'Direção';
+  }
+
+  saveData();
+  renderApp();
+  showToast(`Avaliação em "${roleObj?.shortName || roleId}" registrada para ${member.name}: ★ ${score}/10!`, 'emerald');
+}
+
+function deleteMemberEvaluationRecord(memberId, evalId) {
+  const logged = getLoggedInUser();
+  if (!isPrivilegedUser(logged)) return;
+  const member = getMemberById(memberId);
+  if (!member || !Array.isArray(member.evaluationHistory)) return;
+
+  member.evaluationHistory = member.evaluationHistory.filter(ev => ev.id !== evalId);
+  saveData();
+  renderApp();
+  renderEvaluationHistorySection(member);
+  updateEvalBestRoleBadge(member);
+  showToast('Registro de avaliação removido do histórico.', 'amber');
 }
 
 function renderStarRatingWidget(member, canEvaluate = false) {
   const score = typeof member.starRating === 'number' ? member.starRating : 0;
   const isValidated = score > 0;
+  const perf = getMemberRolePerformance(member);
 
   if (!canEvaluate) {
     return `
-      <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border ${
-        isValidated
-          ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
-          : 'bg-slate-900/90 border-slate-800 text-slate-400'
-      }">
-        <i data-lucide="star" class="w-3.5 h-3.5 ${isValidated ? 'fill-amber-400 text-amber-400' : ''}"></i>
-        <span class="text-xs font-display font-extrabold">${score}/10</span>
-        <span class="text-[10px] opacity-80">${isValidated ? 'Validado' : 'Sem avaliação'}</span>
+      <div class="flex flex-wrap items-center gap-1.5">
+        <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border ${
+          isValidated
+            ? 'bg-amber-500/15 border-amber-500/35 text-amber-300'
+            : 'bg-slate-900/90 border-slate-800 text-slate-400'
+        }">
+          <i data-lucide="star" class="w-3.5 h-3.5 ${isValidated ? 'fill-amber-400 text-amber-400' : ''}"></i>
+          <span class="text-xs font-display font-extrabold">${score}/10</span>
+          <span class="text-[10px] opacity-80">${isValidated ? 'Geral' : 'Sem avaliação'}</span>
+        </div>
+        ${perf.bestRole ? `
+          <div class="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl badge-theme-emerald text-[11px] font-bold">
+            <span>🏆 Melhor: ${escapeHTML(perf.bestRole.roleName)} (${perf.bestRole.avg.toFixed(1)}★)</span>
+          </div>
+        ` : ''}
       </div>
     `;
   }
 
   return `
-    <div class="p-2.5 rounded-2xl bg-slate-950/80 border border-amber-500/30 space-y-1.5">
-      <div class="flex items-center justify-between text-[10px]">
+    <div class="p-2.5 rounded-2xl bg-slate-950/80 border border-amber-500/30 space-y-2">
+      <div class="flex items-center justify-between gap-2 text-[10px]">
         <span class="uppercase tracking-wider font-bold text-amber-300 flex items-center gap-1">
           <i data-lucide="shield-check" class="w-3 h-3"></i>
-          Validação do Líder/Diretor (0 a 10)
+          Avaliação Geral (0 a 10)
         </span>
         <span class="font-display font-extrabold text-xs text-white bg-amber-500/20 px-2 py-0.2 rounded-md border border-amber-500/40">
           ★ ${score}/10
@@ -1188,10 +1315,10 @@ function renderStarRatingWidget(member, canEvaluate = false) {
             <button
               type="button"
               onclick="setMemberStarRating('${member.id}', ${val})"
-              title="Avaliar com nota ${val}/10"
-              class="w-6 h-6 rounded-lg text-[10px] font-extrabold transition flex items-center justify-center border ${
+              title="Avaliar nota geral ${val}/10"
+              class="no-btn-scale w-6 h-6 rounded-lg text-[10px] font-extrabold transition flex items-center justify-center border ${
                 val === score
-                  ? 'bg-amber-400 text-slate-950 border-amber-300 shadow glow-gold'
+                  ? 'bg-amber-400 text-slate-950 border-amber-300 shadow'
                   : active
                   ? 'bg-amber-500/25 text-amber-200 border-amber-500/40 hover:bg-amber-400 hover:text-slate-950'
                   : isZero
@@ -1203,7 +1330,27 @@ function renderStarRatingWidget(member, canEvaluate = false) {
           `;
         }).join('')}
       </div>
-      ${member.validatedBy ? `<span class="block text-[10px] text-slate-400">Validado por: <strong class="text-slate-200">${escapeHTML(member.validatedBy)}</strong></span>` : ''}
+      <div class="flex flex-wrap items-center justify-between gap-1.5 pt-1 border-t border-slate-800/80">
+        ${perf.bestRole ? `
+          <span class="text-[10px] font-bold px-2 py-0.5 rounded-lg badge-theme-emerald">
+            🏆 Melhor: ${escapeHTML(perf.bestRole.roleName)} (${perf.bestRole.avg.toFixed(1)}★)
+          </span>
+        ` : `<span class="text-[10px] text-slate-400">Sem avaliação por função ainda</span>`}
+        <div class="flex items-center gap-1">
+          <button
+            type="button"
+            onclick="openEvaluationModal('${member.id}', 'role')"
+            class="no-btn-scale px-2 py-1 rounded-lg bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/30 text-[10px] font-bold transition">
+            🎯 Avaliar Função
+          </button>
+          <button
+            type="button"
+            onclick="openEvaluationModal('${member.id}', 'history')"
+            class="no-btn-scale px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[10px] font-bold transition">
+            📊 Histórico (${perf.totalCount})
+          </button>
+        </div>
+      </div>
     </div>
   `;
 }
@@ -2315,7 +2462,222 @@ function toggleChecklistItem(scheduleId, roleId, checkId) {
   renderApp();
 }
 
-function openEvaluationModal(memberId) {
+function updateEvalBestRoleBadge(member) {
+  const pill = document.getElementById('eval-best-role-pill');
+  if (!pill || !member) return;
+  const perf = getMemberRolePerformance(member);
+  if (perf.bestRole) {
+    pill.textContent = `🏆 Melhor: ${perf.bestRole.roleName} (${perf.bestRole.avg.toFixed(1)}★)`;
+    pill.classList.remove('hidden');
+  } else {
+    pill.classList.add('hidden');
+  }
+}
+
+function populateEvalRoleSelect(member, preselectRoleId = null) {
+  const select = document.getElementById('eval-role-select');
+  if (!select || !member) return;
+  const memberSkills = Array.isArray(member.skills) ? member.skills : [];
+  const primaryRoles = state.roles.filter(r => memberSkills.includes(r.id));
+  const otherRoles = state.roles.filter(r => !memberSkills.includes(r.id));
+  const perf = getMemberRolePerformance(member);
+  const perfMap = {};
+  perf.byRole.forEach(p => { perfMap[p.roleId] = p; });
+
+  const formatOpt = (r) => {
+    const p = perfMap[r.id];
+    const tag = p ? ` — Média ${p.avg.toFixed(1)}★ (${p.count}x)` : ' — Sem avaliação';
+    return `<option value="${r.id}">${escapeHTML(r.shortName)} (${escapeHTML(r.category)})${tag}</option>`;
+  };
+
+  let html = '';
+  if (primaryRoles.length > 0) {
+    html += `<optgroup label="★ Funções que este Voluntário Exerce">${primaryRoles.map(formatOpt).join('')}</optgroup>`;
+  }
+  if (otherRoles.length > 0) {
+    html += `<optgroup label="Outras Funções da Mídia">${otherRoles.map(formatOpt).join('')}</optgroup>`;
+  }
+  select.innerHTML = html;
+
+  if (preselectRoleId && state.roles.some(r => r.id === preselectRoleId)) {
+    select.value = preselectRoleId;
+  } else if (primaryRoles.length > 0) {
+    select.value = primaryRoles[0].id;
+  } else if (state.roles.length > 0) {
+    select.value = state.roles[0].id;
+  }
+
+  handleEvalRoleSelectChange();
+}
+
+function handleEvalRoleSelectChange() {
+  const memberId = document.getElementById('eval-member-id')?.value;
+  const roleId = document.getElementById('eval-role-select')?.value;
+  const avgEl = document.getElementById('eval-role-current-avg');
+  const member = getMemberById(memberId);
+  if (!member || !roleId) return;
+
+  const perf = getMemberRolePerformance(member);
+  const rolePerf = perf.byRole.find(p => p.roleId === roleId);
+  if (avgEl) {
+    avgEl.innerHTML = rolePerf
+      ? `Histórico nesta função: <strong class="text-emerald-300">Média ${rolePerf.avg.toFixed(1)}/10</strong> (${rolePerf.count} avaliação(ões), última: ★ ${rolePerf.lastScore}/10).`
+      : `Primeira avaliação deste voluntário nesta função.`;
+  }
+  renderEvalStarsPreview(rolePerf ? rolePerf.lastScore : 8);
+}
+
+function renderEvaluationHistorySection(member) {
+  const box = document.getElementById('eval-history-content');
+  if (!box || !member) return;
+  const perf = getMemberRolePerformance(member);
+  const history = Array.isArray(member.evaluationHistory) ? member.evaluationHistory : [];
+
+  const bestCardHtml = perf.bestRole
+    ? `
+      <div class="p-4 rounded-2xl bg-emerald-500/10 border border-emerald-500/35 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <span class="text-[10px] font-extrabold uppercase tracking-wider text-emerald-300 block">🏆 Melhor Rendimento para Escalar</span>
+          <h5 class="text-base font-display font-extrabold text-white mt-0.5">${escapeHTML(perf.bestRole.fullName)}</h5>
+          <p class="text-[11px] text-slate-300">
+            Média <strong>${perf.bestRole.avg.toFixed(1)} / 10</strong> em ${perf.bestRole.count} avaliação(ões) registrada(s).
+          </p>
+        </div>
+        <span class="px-3 py-1.5 rounded-xl bg-emerald-600 text-white font-display font-extrabold text-sm">
+          ★ ${perf.bestRole.avg.toFixed(1)}
+        </span>
+      </div>
+    `
+    : `
+      <div class="p-4 rounded-2xl bg-slate-900/70 border border-slate-800 text-center space-y-1">
+        <div class="text-xs font-bold text-slate-300">Nenhuma avaliação por função registrada ainda</div>
+        <p class="text-[11px] text-slate-400">Use a aba <strong>🎯 Por Função</strong> para avaliar o rendimento deste voluntário em cada posição e descobrir onde ele rende melhor.</p>
+      </div>
+    `;
+
+  const roleBarsHtml = perf.byRole.length > 0
+    ? `
+      <div class="space-y-2.5">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Comparativo de Rendimento por Função</div>
+        ${perf.byRole.map((rp, idx) => {
+          const pct = Math.min(100, Math.round((rp.avg / 10) * 100));
+          const isBest = idx === 0;
+          return `
+            <div class="p-3 rounded-2xl bg-slate-900/70 border ${isBest ? 'border-emerald-500/40' : 'border-slate-800'} space-y-1.5">
+              <div class="flex items-center justify-between gap-2 text-xs">
+                <div class="flex items-center gap-1.5 min-w-0">
+                  <span class="font-bold text-white truncate">${isBest ? '🏆 ' : ''}${escapeHTML(rp.roleName)}</span>
+                  <span class="text-[10px] text-slate-400 shrink-0">(${rp.count}x)</span>
+                </div>
+                <div class="flex items-center gap-2 shrink-0">
+                  <span class="font-display font-extrabold ${isBest ? 'text-emerald-300' : 'text-amber-300'}">★ ${rp.avg.toFixed(1)}/10</span>
+                  <button
+                    type="button"
+                    onclick="openEvaluationModal('${member.id}', 'role', '${rp.roleId}')"
+                    class="no-btn-scale px-2 py-0.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-[10px] text-slate-200 font-bold">
+                    + Avaliar
+                  </button>
+                </div>
+              </div>
+              <div class="w-full h-2 rounded-full bg-slate-950 overflow-hidden border border-slate-800">
+                <div class="h-full rounded-full ${isBest ? 'bg-emerald-500' : 'bg-amber-500'}" style="width:${pct}%"></div>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    `
+    : '';
+
+  const historyListHtml = history.length > 0
+    ? `
+      <div class="space-y-2">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-slate-300">Histórico Cronológico (${history.length})</div>
+        <div class="space-y-2 max-h-60 overflow-y-auto pr-1">
+          ${history.map(ev => {
+            const dt = ev.date ? new Date(ev.date).toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit', year: '2-digit' }) : '';
+            const isRole = ev.type === 'role';
+            return `
+              <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex items-start justify-between gap-2.5">
+                <div class="min-w-0 space-y-0.5">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold ${isRole ? 'badge-theme-cyan' : 'badge-theme-amber'}">
+                      ${isRole ? '🎯 ' + escapeHTML(ev.roleName) : '⭐ Geral'}
+                    </span>
+                    <span class="text-xs font-display font-extrabold text-amber-300">★ ${ev.score}/10</span>
+                    <span class="text-[10px] text-slate-400">${dt} • por ${escapeHTML(ev.evaluatedBy || 'Liderança')}</span>
+                  </div>
+                  ${ev.note ? `<p class="text-[11px] text-slate-300 italic">"${escapeHTML(ev.note)}"</p>` : ''}
+                </div>
+                <button
+                  type="button"
+                  onclick="deleteMemberEvaluationRecord('${member.id}', '${ev.id}')"
+                  title="Remover registro"
+                  class="no-btn-scale p-1.5 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 shrink-0 transition">
+                  <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                </button>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `
+    : `<p class="text-xs text-slate-400 text-center py-2">Nenhuma avaliação registrada no histórico ainda.</p>`;
+
+  box.innerHTML = `${bestCardHtml}${roleBarsHtml}${historyListHtml}`;
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function switchEvaluationModalTab(tab, preselectRoleId = null) {
+  const modeInput = document.getElementById('eval-mode-input');
+  const formSec = document.getElementById('eval-form-section');
+  const histSec = document.getElementById('eval-history-section');
+  const roleWrap = document.getElementById('eval-role-selector-wrap');
+  const starsTitle = document.getElementById('eval-stars-title');
+  const starsHint = document.getElementById('eval-stars-hint');
+  const submitBtn = document.getElementById('eval-submit-btn');
+  const memberId = document.getElementById('eval-member-id')?.value;
+  const member = getMemberById(memberId);
+
+  ['general', 'role', 'history'].forEach(t => {
+    const btn = document.getElementById(`eval-tab-btn-${t}`);
+    if (!btn) return;
+    if (t === tab) {
+      btn.className = 'no-btn-scale py-2 px-2 rounded-xl text-xs font-bold transition bg-amber-500 text-slate-950';
+    } else {
+      btn.className = 'no-btn-scale py-2 px-2 rounded-xl text-xs font-bold transition text-slate-400 hover:text-white';
+    }
+  });
+
+  if (modeInput) modeInput.value = tab;
+
+  if (tab === 'history') {
+    formSec?.classList.add('hidden');
+    histSec?.classList.remove('hidden');
+    if (member) renderEvaluationHistorySection(member);
+    return;
+  }
+
+  histSec?.classList.add('hidden');
+  formSec?.classList.remove('hidden');
+
+  if (tab === 'role') {
+    roleWrap?.classList.remove('hidden');
+    if (starsTitle) starsTitle.textContent = 'Nota de Rendimento nesta Função (0 a 10 Estrelas):';
+    if (starsHint) starsHint.innerHTML = 'Salva no <strong>histórico por função</strong> e calcula automaticamente em qual posição este voluntário tem o melhor rendimento.';
+    if (submitBtn) submitBtn.textContent = 'Salvar Avaliação da Função';
+    if (member) populateEvalRoleSelect(member, preselectRoleId);
+  } else {
+    roleWrap?.classList.add('hidden');
+    if (starsTitle) starsTitle.textContent = 'Nota de Avaliação Geral (0 a 10 Estrelas):';
+    if (starsHint) starsHint.innerHTML = 'A avaliação geral concede <strong>+30 XP</strong> por estrela no Ranking e valida o voluntário nas escalas.';
+    if (submitBtn) submitBtn.textContent = 'Salvar Avaliação Geral';
+    const currentScore = typeof member?.starRating === 'number' ? member.starRating : 0;
+    renderEvalStarsPreview(currentScore);
+  }
+}
+
+function openEvaluationModal(memberId, initialTab = 'general', preselectRoleId = null) {
   const logged = getLoggedInUser();
   if (!isPrivilegedUser(logged)) {
     showToast('Apenas o Diretor Geral, Líder ou Desenvolvedor podem avaliar voluntários.', 'rose');
@@ -2328,11 +2690,14 @@ function openEvaluationModal(memberId) {
 
   document.getElementById('eval-member-id').value = member.id;
   document.getElementById('eval-member-name').textContent = member.name;
-  document.getElementById('eval-member-title').textContent = member.title;
-  const currentScore = typeof member.starRating === 'number' ? member.starRating : 0;
-  document.getElementById('eval-score-input').value = String(currentScore);
-  renderEvalStarsPreview(currentScore);
+  document.getElementById('eval-member-title').textContent = member.title || '';
+  const noteInput = document.getElementById('eval-note-input');
+  if (noteInput) noteInput.value = '';
+
+  updateEvalBestRoleBadge(member);
+  switchEvaluationModalTab(initialTab, preselectRoleId);
   modal.classList.remove('hidden');
+  if (window.lucide) window.lucide.createIcons();
 }
 
 function closeEvaluationModal() {
@@ -2354,9 +2719,9 @@ function renderEvalStarsPreview(score) {
       <button
         type="button"
         onclick="renderEvalStarsPreview(${val})"
-        class="h-10 rounded-xl font-display font-extrabold text-xs border transition flex items-center justify-center ${
+        class="no-btn-scale h-10 rounded-xl font-display font-extrabold text-xs border transition flex items-center justify-center ${
           val === num
-            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow-lg glow-gold scale-105'
+            ? 'bg-amber-400 text-slate-950 border-amber-300 shadow scale-105'
             : active
             ? 'bg-amber-500/25 text-amber-200 border-amber-500/40'
             : 'bg-slate-900 text-slate-400 border-slate-800 hover:border-amber-400/50'
@@ -2370,9 +2735,28 @@ function renderEvalStarsPreview(score) {
 function handleSaveEvaluation(e) {
   e.preventDefault();
   const memberId = document.getElementById('eval-member-id').value;
+  const mode = document.getElementById('eval-mode-input')?.value || 'general';
   const score = Number(document.getElementById('eval-score-input').value || 0);
-  setMemberStarRating(memberId, score);
-  closeEvaluationModal();
+  const note = document.getElementById('eval-note-input')?.value || '';
+
+  if (mode === 'role') {
+    const roleId = document.getElementById('eval-role-select')?.value;
+    if (!roleId) {
+      showToast('Selecione qual função deseja avaliar.', 'rose');
+      return;
+    }
+    addMemberRoleEvaluation(memberId, roleId, score, note);
+    const noteEl = document.getElementById('eval-note-input');
+    if (noteEl) noteEl.value = '';
+    const member = getMemberById(memberId);
+    if (member) {
+      updateEvalBestRoleBadge(member);
+      switchEvaluationModalTab('history');
+    }
+  } else {
+    setMemberStarRating(memberId, score, note);
+    closeEvaluationModal();
+  }
 }
 
 let html5QrScanner = null;
@@ -5481,6 +5865,8 @@ function renderAdjustScheduleModalContent(scheduleId) {
                 const assignedRole = isAssigned ? assignments.find(a => a.memberId === m.id) : null;
                 const roleObj = assignedRole ? getRoleById(assignedRole.roleId) : null;
                 const blk = isMemberBlockedOnDate(m, sched.date);
+                const perf = getMemberRolePerformance(m);
+                const bestTag = perf.bestRole ? ` [🏆 Melhor: ${perf.bestRole.roleName} ${perf.bestRole.avg.toFixed(1)}★]` : '';
                 const tag = isAssigned
                   ? `[JÁ ESCALADO: ${roleObj?.shortName || 'Função'}]`
                   : blk
@@ -5488,7 +5874,7 @@ function renderAdjustScheduleModalContent(scheduleId) {
                   : `(Disponível)`;
                 return `
                   <option value="${m.id}">
-                    ${escapeHTML(m.name)} • ${escapeHTML(m.congregation || 'Sede')} ${tag}
+                    ${escapeHTML(m.name)} • ${escapeHTML(m.congregation || 'Sede')}${bestTag} ${tag}
                   </option>
                 `;
               }).join('')}
@@ -10113,13 +10499,159 @@ function renderSystemSettingsTab() {
 // ABA 0: DASHBOARD EXECUTIVO EXCLUSIVO (VISÃO GERAL LIMPA & CENTRALIZADA)
 // ============================================================================
 
+function closeDashboardPopup() {
+  document.getElementById('modal-dashboard-popup')?.classList.add('hidden');
+}
+
+function openDashboardPopup(section) {
+  const modal = document.getElementById('modal-dashboard-popup');
+  const titleEl = document.getElementById('dashboard-popup-title');
+  const subtitleEl = document.getElementById('dashboard-popup-subtitle');
+  const iconWrap = document.getElementById('dashboard-popup-icon');
+  const bodyEl = document.getElementById('dashboard-popup-body');
+  if (!modal || !bodyEl) return;
+
+  const loggedUser = getLoggedInUser();
+  const effectiveUser = getEffectiveUser();
+  const canManage = isPrivilegedUser(loggedUser) || isPrivilegedUser(effectiveUser);
+
+  if (section === 'team_roles') {
+    if (titleEl) titleEl.textContent = 'Equipe & Distribuição por Funções';
+    if (subtitleEl) subtitleEl.textContent = `${state.members.length} voluntários cadastrados em ${state.roles.length} funções oficiais`;
+    if (iconWrap) iconWrap.innerHTML = `<i data-lucide="users" class="w-5 h-5"></i>`;
+    bodyEl.innerHTML = renderVolunteersRolesStoryboard();
+  } else if (section === 'next_schedule') {
+    const nextSchedule = state.schedules[0] || null;
+    if (titleEl) titleEl.textContent = nextSchedule ? `Próximo Culto: ${nextSchedule.title}` : 'Próximo Culto';
+    if (subtitleEl) subtitleEl.textContent = nextSchedule ? `${formatDateBR(nextSchedule.date).full} • Chegada ${nextSchedule.callTime} | Início ${nextSchedule.startTime}` : 'Nenhuma escala programada';
+    if (iconWrap) iconWrap.innerHTML = `<i data-lucide="calendar-check-2" class="w-5 h-5"></i>`;
+
+    if (!nextSchedule) {
+      bodyEl.innerHTML = `<p class="text-xs text-slate-400 text-center py-6">Nenhum culto programado no momento.</p>`;
+    } else {
+      const target = getScheduleTargetPositions(nextSchedule);
+      const confirmed = nextSchedule.assignments.filter(a => a.status === 'confirmed').length;
+      const pending = nextSchedule.assignments.filter(a => a.status === 'pending').length;
+      const swaps = nextSchedule.assignments.filter(a => a.status === 'swap_requested').length;
+
+      bodyEl.innerHTML = `
+        <div class="grid grid-cols-3 gap-2.5">
+          <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-800 text-center">
+            <div class="text-lg font-display font-extrabold text-white">${nextSchedule.assignments.length}/${target}</div>
+            <div class="text-[10px] text-slate-400 uppercase font-bold">Escalados</div>
+          </div>
+          <div class="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/30 text-center">
+            <div class="text-lg font-display font-extrabold text-emerald-300">${confirmed}</div>
+            <div class="text-[10px] text-emerald-300/80 uppercase font-bold">Confirmados</div>
+          </div>
+          <div class="p-3 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-center">
+            <div class="text-lg font-display font-extrabold text-amber-300">${pending + swaps}</div>
+            <div class="text-[10px] text-amber-300/80 uppercase font-bold">Pendentes / Troca</div>
+          </div>
+        </div>
+
+        <div class="space-y-1.5 max-h-72 overflow-y-auto pr-1">
+          ${nextSchedule.assignments.map(a => {
+            const m = getMemberById(a.memberId);
+            const r = getRoleById(a.roleId);
+            const statusCls = a.status === 'confirmed' ? 'badge-theme-emerald' : a.status === 'swap_requested' ? 'badge-theme-rose' : 'badge-theme-amber';
+            const statusLabel = a.status === 'confirmed' ? 'Confirmado' : a.status === 'swap_requested' ? 'Troca' : 'Pendente';
+            return `
+              <div class="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-900/70 border border-slate-800 text-xs">
+                <div class="min-w-0">
+                  <span class="font-bold text-white truncate block">${escapeHTML(m?.name || 'Voluntário')}</span>
+                  <span class="text-[11px] text-slate-400">${escapeHTML(r?.shortName || a.roleId)}</span>
+                </div>
+                <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${statusCls}">${statusLabel}</span>
+              </div>
+            `;
+          }).join('')}
+        </div>
+
+        <div class="flex justify-end">
+          <button
+            type="button"
+            onclick="closeDashboardPopup(); selectSchedule('${nextSchedule.id}'); setActiveTab('schedules');"
+            class="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">
+            Abrir Escala Completa →
+          </button>
+        </div>
+      `;
+    }
+  } else if (section === 'birthdays') {
+    if (titleEl) titleEl.textContent = 'Aniversariantes da Semana';
+    if (subtitleEl) subtitleEl.textContent = 'Celebre e envie parabéns no WhatsApp com 1 clique';
+    if (iconWrap) iconWrap.innerHTML = `<i data-lucide="cake" class="w-5 h-5"></i>`;
+    const bWidget = renderBirthdayWidget();
+    bodyEl.innerHTML = bWidget || `<p class="text-xs text-slate-400 text-center py-6">Nenhum aniversariante registrado nesta semana.</p>`;
+  } else if (section === 'ranking') {
+    if (titleEl) titleEl.textContent = 'Ranking de Engajamento & Top 5';
+    if (subtitleEl) subtitleEl.textContent = 'Voluntários com maior pontuação e assiduidade na temporada';
+    if (iconWrap) iconWrap.innerHTML = `<i data-lucide="trophy" class="w-5 h-5"></i>`;
+    bodyEl.innerHTML = renderTopRankingBanner();
+  } else if (section === 'performance') {
+    if (titleEl) titleEl.textContent = 'Mapa de Melhor Rendimento por Função';
+    if (subtitleEl) subtitleEl.textContent = 'Veja em qual posição cada voluntário rende melhor para escalar com precisão';
+    if (iconWrap) iconWrap.innerHTML = `<i data-lucide="award" class="w-5 h-5"></i>`;
+
+    const rows = state.members
+      .map(m => ({ member: m, perf: getMemberRolePerformance(m) }))
+      .sort((a, b) => {
+        const scoreA = a.perf.bestRole ? a.perf.bestRole.avg : -1;
+        const scoreB = b.perf.bestRole ? b.perf.bestRole.avg : -1;
+        if (scoreB !== scoreA) return scoreB - scoreA;
+        return (b.member.starRating || 0) - (a.member.starRating || 0);
+      });
+
+    bodyEl.innerHTML = `
+      <div class="space-y-2 max-h-96 overflow-y-auto pr-1">
+        ${rows.map(({ member, perf }) => `
+          <div class="p-3 rounded-2xl bg-slate-900/70 border border-slate-800 flex flex-wrap items-center justify-between gap-2.5">
+            <div class="min-w-0">
+              <div class="text-xs font-bold text-white truncate">${escapeHTML(member.name)}</div>
+              <div class="flex flex-wrap items-center gap-1.5 mt-1">
+                <span class="px-2 py-0.5 rounded-md text-[10px] font-bold badge-theme-amber">
+                  ⭐ Geral: ${member.starRating || 0}/10
+                </span>
+                ${perf.bestRole ? `
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-bold badge-theme-emerald">
+                    🏆 Melhor: ${escapeHTML(perf.bestRole.roleName)} (${perf.bestRole.avg.toFixed(1)}★ • ${perf.bestRole.count}x)
+                  </span>
+                ` : `<span class="text-[10px] text-slate-400">Sem avaliação por função ainda</span>`}
+              </div>
+            </div>
+            ${canManage ? `
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onclick="closeDashboardPopup(); openEvaluationModal('${member.id}', 'role')"
+                  class="no-btn-scale px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px] transition">
+                  Avaliar
+                </button>
+                <button
+                  type="button"
+                  onclick="closeDashboardPopup(); openEvaluationModal('${member.id}', 'history')"
+                  class="no-btn-scale px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-[11px] transition">
+                  Histórico
+                </button>
+              </div>
+            ` : ''}
+          </div>
+        `).join('')}
+      </div>
+    `;
+  }
+
+  modal.classList.remove('hidden');
+  if (window.lucide) window.lucide.createIcons();
+}
+
 function renderDashboardTab() {
   const loggedUser = getLoggedInUser();
   const effectiveUser = getEffectiveUser();
   const canManage = isPrivilegedUser(loggedUser) || isPrivilegedUser(effectiveUser);
   const canMark = canMarkAttendanceUser(effectiveUser);
   const isDirector = canManage && (state.mode === 'director' || effectiveUser?.roleType === 'leader');
-  const cfg = getSystemConfig();
 
   const nextSchedule = state.schedules[0] || null;
   const nextDate = nextSchedule ? formatDateBR(nextSchedule.date) : null;
@@ -10127,90 +10659,161 @@ function renderDashboardTab() {
   const nextTarget = nextSchedule ? getScheduleTargetPositions(nextSchedule) : 0;
   const totalSwaps = state.schedules.reduce((acc, s) => acc + s.assignments.filter(a => a.status === 'swap_requested').length, 0);
 
+  const bdayData = typeof getBirthdayData === 'function' ? getBirthdayData() : { birthdays: [] };
+  const bdayCount = Array.isArray(bdayData.birthdays) ? bdayData.birthdays.length : 0;
+  const rankings = typeof getRankingsList === 'function' ? getRankingsList() : [];
+  const topLeader = rankings[0] || null;
+  const evaluatedByRoleCount = state.members.filter(m => getMemberRolePerformance(m).bestRole !== null).length;
+
+  const todayLabel = new Date().toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: 'long' });
+
   return `
-    <div class="space-y-6 animate-view">
-      <!-- Cabeçalho Executivo do Dashboard -->
-      <div class="glass-panel rounded-3xl p-5 sm:p-6 border border-slate-800/90 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+    <div class="space-y-5 animate-view max-w-6xl mx-auto">
+      <!-- Topo Minimalista (Limpo e Compacto) -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-1">
         <div>
-          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-[11px] font-bold badge-theme-amber mb-2">
-            <i data-lucide="layout-dashboard" class="w-3.5 h-3.5"></i>
-            <span>PAINEL EXECUTIVO • ${escapeHTML(cfg.appName || 'AD MÍDIA HUB')}</span>
-          </div>
-          <h1 class="text-2xl sm:text-3xl font-display font-extrabold text-white">
-            Dashboard Geral
+          <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white tracking-tight">
+            Dashboard
           </h1>
-          <p class="text-xs sm:text-sm text-slate-400 mt-1">
-            Resumo centralizado da equipe, funções, próximo culto, aniversariantes e ranking de engajamento.
-          </p>
+          <p class="text-xs text-slate-400 capitalize">${todayLabel} • Toque em um card para expandir detalhes</p>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2 shrink-0">
+        <div class="flex flex-wrap items-center gap-1.5">
           ${isDirector ? `
             <button
               type="button"
               onclick="openNewScheduleModal()"
-              class="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
-              <i data-lucide="calendar-plus" class="w-4 h-4"></i>
-              <span>Nova Escala</span>
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs transition">
+              <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+              <span>Escala</span>
             </button>
           ` : ''}
           ${canMark ? `
             <button
               type="button"
               onclick="openScanAttendanceModal()"
-              class="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs shadow-sm transition">
-              <i data-lucide="scan-line" class="w-4 h-4"></i>
-              <span>Frequência QR</span>
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs transition">
+              <i data-lucide="scan-line" class="w-3.5 h-3.5"></i>
+              <span>QR Code</span>
             </button>
           ` : ''}
           <button
             type="button"
             onclick="setActiveTab('schedules')"
-            class="flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-bold text-xs transition">
-            <i data-lucide="calendar-check-2" class="w-4 h-4"></i>
-            <span>Abrir Escalas</span>
+            class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800/80 hover:bg-slate-700 text-slate-200 border border-slate-700/80 font-semibold text-xs transition">
+            <i data-lucide="calendar-check-2" class="w-3.5 h-3.5"></i>
+            <span>Escalas</span>
           </button>
         </div>
       </div>
 
-      <!-- Resumo de Voluntários & Funções (Exclusivo do Dashboard) -->
-      ${renderVolunteersRolesStoryboard()}
+      <!-- 4 Mini-Cards Minimalistas Clicáveis (Expande em Pop-up ao clicar) -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <!-- Card 1: Equipe & Funções -->
+        <button
+          type="button"
+          onclick="openDashboardPopup('team_roles')"
+          class="no-btn-scale no-btn-upper glass-panel-interactive rounded-2xl p-4 text-left border border-slate-800/90 flex flex-col justify-between gap-3 group">
+          <div class="flex items-center justify-between w-full">
+            <span class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+              <i data-lucide="users" class="w-4 h-4"></i>
+            </span>
+            <i data-lucide="maximize-2" class="w-3.5 h-3.5 text-slate-500 group-hover:text-amber-400 transition"></i>
+          </div>
+          <div>
+            <div class="text-2xl font-display font-extrabold text-white leading-none">${state.members.length}</div>
+            <div class="text-[11px] font-semibold text-slate-300 mt-1">Equipe & Funções</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">${state.roles.length} posições ativas</div>
+          </div>
+        </button>
 
-      <!-- Card Rápido: Próximo Culto & Alertas -->
-      ${nextSchedule ? `
-        <div class="glass-panel rounded-3xl p-5 border border-slate-800/90 flex flex-col md:flex-row md:items-center justify-between gap-4">
-          <div class="flex items-center gap-3.5 min-w-0">
-            <div class="w-14 h-16 rounded-2xl bg-amber-500/15 border border-amber-500/35 text-amber-300 flex flex-col items-center justify-center shrink-0">
-              <span class="text-[10px] font-bold uppercase">${nextDate.month}</span>
-              <span class="text-xl font-display font-extrabold leading-none my-0.5 text-white">${nextDate.day}</span>
-              <span class="text-[10px] text-slate-400">${nextDate.weekday.split('-')[0]}</span>
+        <!-- Card 2: Próximo Culto -->
+        <button
+          type="button"
+          onclick="openDashboardPopup('next_schedule')"
+          class="no-btn-scale no-btn-upper glass-panel-interactive rounded-2xl p-4 text-left border border-slate-800/90 flex flex-col justify-between gap-3 group">
+          <div class="flex items-center justify-between w-full">
+            <span class="w-8 h-8 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400">
+              <i data-lucide="calendar-check-2" class="w-4 h-4"></i>
+            </span>
+            ${totalSwaps > 0
+              ? `<span class="px-1.5 py-0.5 rounded-full text-[9px] font-bold badge-theme-rose">${totalSwaps} troca</span>`
+              : `<i data-lucide="maximize-2" class="w-3.5 h-3.5 text-slate-500 group-hover:text-emerald-400 transition"></i>`}
+          </div>
+          <div class="min-w-0">
+            <div class="text-2xl font-display font-extrabold text-white leading-none">
+              ${nextSchedule ? `${nextSchedule.assignments.length}/${nextTarget}` : '0'}
             </div>
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full badge-theme-cyan">Próximo Culto</span>
-                <span class="text-xs text-slate-400 font-semibold">${nextSchedule.callTime} chegada • ${nextSchedule.startTime} início</span>
-                ${totalSwaps > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full badge-theme-rose">${totalSwaps} pedido(s) de troca</span>` : ''}
-              </div>
-              <h2 class="text-lg font-display font-extrabold text-white mt-1 truncate">${escapeHTML(nextSchedule.title)}</h2>
-              <p class="text-xs text-slate-400 mt-0.5">
-                <strong>${nextSchedule.assignments.length}/${nextTarget}</strong> escalados • <strong class="text-emerald-400">${nextConfirmed} confirmados</strong>
-              </p>
+            <div class="text-[11px] font-semibold text-slate-300 mt-1 truncate">
+              ${nextSchedule ? escapeHTML(nextSchedule.title) : 'Próximo Culto'}
+            </div>
+            <div class="text-[10px] text-slate-400 mt-0.5">
+              ${nextDate ? `${nextDate.day} ${nextDate.month} • ${nextConfirmed} OK` : 'Sem escala ativa'}
             </div>
           </div>
-          <button
-            type="button"
-            onclick="selectSchedule('${nextSchedule.id}'); setActiveTab('schedules');"
-            class="px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition shrink-0">
-            Ver Escala Completa →
-          </button>
+        </button>
+
+        <!-- Card 3: Aniversariantes -->
+        <button
+          type="button"
+          onclick="openDashboardPopup('birthdays')"
+          class="no-btn-scale no-btn-upper glass-panel-interactive rounded-2xl p-4 text-left border border-slate-800/90 flex flex-col justify-between gap-3 group">
+          <div class="flex items-center justify-between w-full">
+            <span class="w-8 h-8 rounded-xl bg-rose-500/15 border border-rose-500/30 flex items-center justify-center text-rose-400">
+              <i data-lucide="cake" class="w-4 h-4"></i>
+            </span>
+            <i data-lucide="maximize-2" class="w-3.5 h-3.5 text-slate-500 group-hover:text-rose-400 transition"></i>
+          </div>
+          <div>
+            <div class="text-2xl font-display font-extrabold text-white leading-none">${bdayCount}</div>
+            <div class="text-[11px] font-semibold text-slate-300 mt-1">Aniversariantes</div>
+            <div class="text-[10px] text-slate-400 mt-0.5">${bdayCount > 0 ? 'Clique p/ parabenizar' : 'Nenhum esta semana'}</div>
+          </div>
+        </button>
+
+        <!-- Card 4: Ranking Top 5 -->
+        <button
+          type="button"
+          onclick="openDashboardPopup('ranking')"
+          class="no-btn-scale no-btn-upper glass-panel-interactive rounded-2xl p-4 text-left border border-slate-800/90 flex flex-col justify-between gap-3 group">
+          <div class="flex items-center justify-between w-full">
+            <span class="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400">
+              <i data-lucide="trophy" class="w-4 h-4"></i>
+            </span>
+            <i data-lucide="maximize-2" class="w-3.5 h-3.5 text-slate-500 group-hover:text-amber-400 transition"></i>
+          </div>
+          <div class="min-w-0">
+            <div class="text-2xl font-display font-extrabold text-white leading-none">${topLeader ? `${topLeader.xp}` : '0'}</div>
+            <div class="text-[11px] font-semibold text-slate-300 mt-1 truncate">
+              ${topLeader ? `1º ${escapeHTML(topLeader.member.name.split(' ')[0])}` : 'Ranking Top 5'}
+            </div>
+            <div class="text-[10px] text-slate-400 mt-0.5">XP líder • Ver pódio</div>
+          </div>
+        </button>
+      </div>
+
+      <!-- Faixa Compacta: Rendimento por Função (Expande Pop-up) -->
+      <button
+        type="button"
+        onclick="openDashboardPopup('performance')"
+        class="no-btn-scale no-btn-upper w-full glass-panel-interactive rounded-2xl p-4 border border-slate-800/90 flex items-center justify-between gap-3 text-left group">
+        <div class="flex items-center gap-3 min-w-0">
+          <span class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center text-emerald-400 shrink-0">
+            <i data-lucide="award" class="w-4 h-4"></i>
+          </span>
+          <div class="min-w-0">
+            <div class="text-xs sm:text-sm font-display font-bold text-white truncate">
+              Mapa de Melhor Rendimento por Função
+            </div>
+            <div class="text-[11px] text-slate-400 truncate">
+              ${evaluatedByRoleCount} voluntário(s) avaliado(s) por posição • Clique para abrir o histórico e escalar na melhor função
+            </div>
+          </div>
         </div>
-      ` : ''}
-
-      <!-- Aniversariantes da Semana (Exclusivo do Dashboard) -->
-      ${renderBirthdayWidget()}
-
-      <!-- Ranking de Engajamento & Top 5 (Exclusivo do Dashboard) -->
-      ${renderTopRankingBanner()}
+        <span class="px-2.5 py-1 rounded-lg bg-slate-800/90 text-[11px] font-bold text-slate-300 group-hover:text-amber-300 border border-slate-700 shrink-0 transition">
+          Expandir ↗
+        </span>
+      </button>
     </div>
   `;
 }
