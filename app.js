@@ -93,6 +93,11 @@ const state = {
   scheduleVolunteerSearch: '',
   attendanceVolunteerSearch: '',
   attendanceSort: 'name_asc', // 'name_asc' (padrão A-Z) | 'name_desc' (Z-A) | 'date_desc' (recentes) | 'date_asc' (antigos)
+  dashboardView: 'members', // 'members' | 'roles' | 'schedule' | 'performance' | 'highlights'
+  dashboardSearch: '',
+  dashboardRoleFilter: 'all',
+  dashboardSort: 'name_asc', // 'name_asc' | 'name_desc' | 'rating_desc' | 'xp_desc'
+  dashboardExpandedIds: {},
   cloudSyncStatus: 'syncing', // 'synced' | 'syncing' | 'local'
   roles: [],
   members: [],
@@ -10995,6 +11000,48 @@ function openDashboardPopup(section) {
   if (window.lucide) window.lucide.createIcons();
 }
 
+function setDashboardView(viewKey) {
+  state.dashboardView = viewKey || 'members';
+  renderApp();
+}
+
+function setDashboardSearch(val) {
+  state.dashboardSearch = (val || '').trim();
+  renderApp();
+  const inp = document.getElementById('dashboard-search-input');
+  if (inp) {
+    inp.focus();
+    const len = inp.value.length;
+    try { inp.setSelectionRange(len, len); } catch (_) {}
+  }
+}
+
+function setDashboardRoleFilter(val) {
+  state.dashboardRoleFilter = val || 'all';
+  renderApp();
+}
+
+function setDashboardSort(val) {
+  state.dashboardSort = val || 'name_asc';
+  renderApp();
+}
+
+function toggleDashboardCard(cardKey) {
+  if (!state.dashboardExpandedIds || typeof state.dashboardExpandedIds !== 'object') {
+    state.dashboardExpandedIds = {};
+  }
+  state.dashboardExpandedIds[cardKey] = !state.dashboardExpandedIds[cardKey];
+  renderApp();
+}
+
+function toggleAllDashboardCards(expandAll, keysList) {
+  state.dashboardExpandedIds = {};
+  if (expandAll && Array.isArray(keysList)) {
+    keysList.forEach(k => { state.dashboardExpandedIds[k] = true; });
+  }
+  renderApp();
+}
+
 function renderDashboardTab() {
   const loggedUser = getLoggedInUser();
   const effectiveUser = getEffectiveUser();
@@ -11003,148 +11050,493 @@ function renderDashboardTab() {
   const isDirector = canManage && (state.mode === 'director' || effectiveUser?.roleType === 'leader');
   const cfg = getSystemConfig();
 
+  const view = state.dashboardView || 'members';
+  const query = (state.dashboardSearch || '').toLowerCase().trim();
+  const roleFilter = state.dashboardRoleFilter || 'all';
+  const sortMode = state.dashboardSort || 'name_asc';
+  const expandedMap = state.dashboardExpandedIds || {};
+
   const nextSchedule = state.schedules[0] || null;
   const nextDate = nextSchedule ? formatDateBR(nextSchedule.date) : null;
   const nextConfirmed = nextSchedule ? nextSchedule.assignments.filter(a => a.status === 'confirmed').length : 0;
   const nextTarget = nextSchedule ? getScheduleTargetPositions(nextSchedule) : 0;
-  const totalSwaps = state.schedules.reduce((acc, s) => acc + s.assignments.filter(a => a.status === 'swap_requested').length, 0);
+  const evaluatedMembers = state.members.filter(m => getMemberRolePerformance(m).bestRole !== null);
+  const bdayData = typeof getBirthdayData === 'function' ? getBirthdayData() : { birthdays: [] };
+  const bdayCount = Array.isArray(bdayData.birthdays) ? bdayData.birthdays.length : 0;
 
-  const topEvaluated = state.members
-    .map(m => ({ member: m, perf: getMemberRolePerformance(m) }))
-    .filter(item => item.perf.bestRole !== null)
-    .sort((a, b) => b.perf.bestRole.avg - a.perf.bestRole.avg)
-    .slice(0, 6);
+  // Filtragem & Ordenação de Voluntários para a grade principal (modelo MIEADI)
+  const filterAndSortMembers = (sourceList) => {
+    let list = sourceList.filter(m => {
+      const matchesRole = roleFilter === 'all' || (Array.isArray(m.skills) && m.skills.includes(roleFilter));
+      if (!matchesRole) return false;
+      if (!query) return true;
+      return (
+        (m.name || '').toLowerCase().includes(query) ||
+        (m.nickname || '').toLowerCase().includes(query) ||
+        (m.email || '').toLowerCase().includes(query) ||
+        (m.phone || '').toLowerCase().includes(query) ||
+        (m.congregation || '').toLowerCase().includes(query) ||
+        (m.memberCardNumber || '').toLowerCase().includes(query)
+      );
+    });
 
-  return `
-    <div class="space-y-5 animate-view">
-      <!-- Cabeçalho Compacto do Dashboard -->
-      <div class="glass-panel rounded-2xl p-4 sm:p-5 border border-slate-800/90 flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div>
-          <div class="flex items-center gap-2">
-            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white">
-              Dashboard Geral
-            </h1>
-            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold badge-theme-amber">
-              ${escapeHTML(cfg.appName || 'AD MÍDIA HUB')}
-            </span>
+    if (sortMode === 'name_desc') {
+      list = sortItemsByCriteria(list, 'name_desc', m => m.name);
+    } else if (sortMode === 'rating_desc') {
+      list = [...list].sort((a, b) => {
+        const pa = getMemberRolePerformance(a).bestRole?.avg || 0;
+        const pb = getMemberRolePerformance(b).bestRole?.avg || 0;
+        if (pb !== pa) return pb - pa;
+        return (b.starRating || 0) - (a.starRating || 0);
+      });
+    } else if (sortMode === 'xp_desc') {
+      list = [...list].sort((a, b) => (getMemberStats(b).xp || 0) - (getMemberStats(a).xp || 0));
+    } else {
+      list = sortItemsByCriteria(list, 'name_asc', m => m.name);
+    }
+    return list;
+  };
+
+  // Renderizador de Card Expansível de Voluntário (estilo MIEADI)
+  const renderExpandableMemberCard = (member, extraSubtitle = '') => {
+    const key = `m_${member.id}`;
+    const isExpanded = Boolean(expandedMap[key]);
+    const perf = getMemberRolePerformance(member);
+    const cardCode = member.memberCardNumber || member.qrToken || member.id.toUpperCase();
+    const roleLabel = getRoleTypeLabel(member.roleType);
+    const initials = getInitials(member.name);
+
+    return `
+      <div class="rounded-2xl border transition ${
+        isExpanded
+          ? 'bg-slate-900/95 border-amber-500/50 shadow-md'
+          : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+      }">
+        <!-- Cabeçalho Compacto Clicável -->
+        <button
+          type="button"
+          onclick="toggleDashboardCard('${key}')"
+          class="no-btn-scale no-btn-upper w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left">
+          <div class="flex items-center gap-2.5 min-w-0">
+            ${member.photoUrl
+              ? `<img src="${escapeHTML(member.photoUrl)}" alt="${escapeHTML(member.name)}" class="w-8 h-8 rounded-full object-cover border border-slate-700 shrink-0" />`
+              : `<span class="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 text-slate-200 font-display font-bold text-[11px] flex items-center justify-center shrink-0">${initials}</span>`}
+            <div class="min-w-0">
+              <div class="text-xs font-display font-bold text-white uppercase tracking-wide truncate">
+                ${escapeHTML(member.name)}
+              </div>
+              <div class="flex items-center gap-1.5 text-[10px] text-slate-400 truncate mt-0.5">
+                <span>${escapeHTML(roleLabel)}</span>
+                <span>•</span>
+                <span class="font-mono">#${escapeHTML(cardCode)}</span>
+                ${perf.bestRole ? `<span class="text-emerald-400 font-bold">• 🏆 ${escapeHTML(perf.bestRole.roleName)} (${perf.bestRole.avg.toFixed(1)}★)</span>` : ''}
+                ${extraSubtitle ? `<span class="text-amber-300 font-semibold">• ${extraSubtitle}</span>` : ''}
+              </div>
+            </div>
           </div>
-          <p class="text-xs text-slate-400 mt-0.5">
-            Visão geral da equipe, funções, próximo culto, aniversariantes, rendimento por função e ranking.
-          </p>
-        </div>
+          <i data-lucide="${isExpanded ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4 text-slate-400 shrink-0"></i>
+        </button>
 
-        <div class="flex flex-wrap items-center gap-2 shrink-0">
-          ${isDirector ? `
-            <button
-              type="button"
-              onclick="openNewScheduleModal()"
-              class="no-btn-scale flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
-              <i data-lucide="calendar-plus" class="w-3.5 h-3.5"></i>
-              <span>Nova Escala</span>
-            </button>
-          ` : ''}
-          ${canMark ? `
-            <button
-              type="button"
-              onclick="openScanAttendanceModal()"
-              class="no-btn-scale flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs shadow-sm transition">
-              <i data-lucide="scan-line" class="w-3.5 h-3.5"></i>
-              <span>Frequência QR</span>
-            </button>
-          ` : ''}
-          <button
-            type="button"
-            onclick="setActiveTab('schedules')"
-            class="no-btn-scale flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-bold text-xs transition">
-            <i data-lucide="calendar-check-2" class="w-3.5 h-3.5"></i>
-            <span>Abrir Escalas</span>
-          </button>
+        <!-- Conteúdo Expandido (Igual ao modelo MIEADI) -->
+        ${isExpanded ? `
+          <div class="px-3.5 pb-3.5 pt-2 border-t border-slate-800/80 space-y-2.5 text-xs">
+            <div class="space-y-1 text-[11px] text-slate-300">
+              ${member.email ? `
+                <div class="flex items-center gap-2 truncate">
+                  <i data-lucide="mail" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+                  <span class="truncate">${escapeHTML(member.email)}</span>
+                </div>
+              ` : ''}
+              ${member.phone ? `
+                <div class="flex items-center gap-2">
+                  <i data-lucide="phone" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+                  <span>${escapeHTML(member.phone)}</span>
+                </div>
+              ` : ''}
+              ${member.congregation ? `
+                <div class="flex items-center gap-2 truncate">
+                  <i data-lucide="map-pin" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+                  <span class="truncate">Cong. ${escapeHTML(member.congregation)}${member.age ? ` • ${escapeHTML(member.age)}` : ''}</span>
+                </div>
+              ` : ''}
+              <div class="flex items-center gap-2">
+                <i data-lucide="credit-card" class="w-3.5 h-3.5 text-amber-400 shrink-0"></i>
+                <button
+                  type="button"
+                  onclick="openQrModal('${member.id}')"
+                  class="no-btn-scale text-amber-400 hover:underline font-semibold text-[11px]">
+                  Credencial QR: ${escapeHTML(cardCode)}
+                </button>
+              </div>
+            </div>
+
+            <!-- Funções & Avaliação -->
+            <div class="flex flex-wrap items-center gap-1 pt-1">
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold badge-theme-amber">
+                ⭐ Geral: ${member.starRating || 0}/10
+              </span>
+              ${(member.skills || []).slice(0, 4).map(sid => {
+                const r = getRoleById(sid);
+                const rp = perf.byRole.find(p => p.roleId === sid);
+                return `
+                  <button
+                    type="button"
+                    onclick="${canManage ? `openEvaluationModal('${member.id}', 'role', '${sid}')` : ''}"
+                    class="no-btn-scale px-2 py-0.5 rounded-md text-[10px] font-semibold border ${r.badgeClass}">
+                    ${escapeHTML(r.shortName)}${rp ? ` ★${rp.avg.toFixed(1)}` : ''}
+                  </button>
+                `;
+              }).join('')}
+            </div>
+
+            <!-- Barra Inferior de Ações do Card -->
+            <div class="flex items-center gap-1.5 pt-2 border-t border-slate-800/80">
+              ${canManage ? `
+                <button
+                  type="button"
+                  onclick="openMemberModal('${member.id}')"
+                  class="no-btn-scale flex-1 py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                  <span>Editar</span>
+                </button>
+                <button
+                  type="button"
+                  onclick="openEvaluationModal('${member.id}', 'role')"
+                  title="Avaliar por Função & Ver Histórico"
+                  class="no-btn-scale py-1.5 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 font-bold text-[11px] flex items-center gap-1 transition">
+                  <i data-lucide="star" class="w-3.5 h-3.5"></i>
+                  <span>Avaliar</span>
+                </button>
+                <button
+                  type="button"
+                  onclick="sendMemberAccessViaWhatsApp('${member.id}')"
+                  title="Enviar acesso no WhatsApp"
+                  class="no-btn-scale p-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition">
+                  <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                </button>
+              ` : `
+                <button
+                  type="button"
+                  onclick="openQrModal('${member.id}')"
+                  class="no-btn-scale flex-1 py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="qr-code" class="w-3.5 h-3.5"></i>
+                  <span>Ver Credencial QR</span>
+                </button>
+              `}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  };
+
+  // Montar conteúdo da seção ativa (conforme o KPI clicado)
+  let mainSectionHtml = '';
+
+  if (view === 'members' || view === 'performance') {
+    const baseList = view === 'performance' ? evaluatedMembers : state.members;
+    const filtered = filterAndSortMembers(baseList);
+    const allKeys = filtered.map(m => `m_${m.id}`);
+    const anyExpanded = allKeys.some(k => expandedMap[k]);
+
+    mainSectionHtml = `
+      <!-- Barra Filtros e Busca (Estilo MIEADI) -->
+      <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 space-y-3">
+        <div class="flex items-center gap-2 text-xs font-bold text-slate-200">
+          <i data-lucide="filter" class="w-3.5 h-3.5 text-slate-400"></i>
+          <span>Filtros e Busca</span>
+        </div>
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+          <div class="md:col-span-6 relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input
+              id="dashboard-search-input"
+              type="text"
+              value="${escapeHTML(state.dashboardSearch || '')}"
+              oninput="setDashboardSearch(this.value)"
+              placeholder="Buscar por nome, email, telefone, congregação..."
+              class="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/60 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none" />
+          </div>
+          <div class="md:col-span-3">
+            <select
+              onchange="setDashboardRoleFilter(this.value)"
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none">
+              <option value="all" ${roleFilter === 'all' ? 'selected' : ''}>Todas as Funções</option>
+              ${state.roles.map(r => `<option value="${r.id}" ${roleFilter === r.id ? 'selected' : ''}>${escapeHTML(r.shortName)}</option>`).join('')}
+            </select>
+          </div>
+          <div class="md:col-span-3">
+            <select
+              onchange="setDashboardSort(this.value)"
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none">
+              <option value="name_asc" ${sortMode === 'name_asc' ? 'selected' : ''}>Nome (A–Z)</option>
+              <option value="name_desc" ${sortMode === 'name_desc' ? 'selected' : ''}>Nome (Z–A)</option>
+              <option value="rating_desc" ${sortMode === 'rating_desc' ? 'selected' : ''}>Melhor Rendimento</option>
+              <option value="xp_desc" ${sortMode === 'xp_desc' ? 'selected' : ''}>Mais XP no Ranking</option>
+            </select>
+          </div>
         </div>
       </div>
 
-      <!-- Resumo de Voluntários & Funções -->
-      ${renderVolunteersRolesStoryboard()}
+      <!-- Contador + Recolher/Expandir todos -->
+      <div class="flex items-center justify-between px-1 text-xs text-slate-400">
+        <span><strong class="text-slate-200">${filtered.length}</strong> de ${baseList.length} ${view === 'performance' ? 'avaliados por função' : 'voluntários'} encontrados</span>
+        ${filtered.length > 0 ? `
+          <button
+            type="button"
+            onclick="toggleAllDashboardCards(${!anyExpanded}, ${JSON.stringify(allKeys).replace(/"/g, '&quot;')})"
+            class="no-btn-scale inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white transition">
+            <i data-lucide="${anyExpanded ? 'chevron-up' : 'chevron-down'}" class="w-3.5 h-3.5"></i>
+            <span>${anyExpanded ? 'Recolher todos' : 'Expandir todos'}</span>
+          </button>
+        ` : ''}
+      </div>
 
-      <!-- Próximo Culto (Compacto e Direto) -->
-      ${nextSchedule ? `
-        <div class="glass-panel rounded-2xl p-4 sm:p-5 border border-slate-800/90 flex flex-col md:flex-row md:items-center justify-between gap-3.5">
-          <div class="flex items-center gap-3.5 min-w-0">
-            <div class="w-12 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/35 text-amber-300 flex flex-col items-center justify-center shrink-0">
-              <span class="text-[9px] font-bold uppercase">${nextDate.month}</span>
-              <span class="text-lg font-display font-extrabold leading-none my-0.5 text-white">${nextDate.day}</span>
-              <span class="text-[9px] text-slate-400">${nextDate.weekday.split('-')[0]}</span>
+      <!-- Grade 3 Colunas de Cards Expansíveis (Estilo MIEADI) -->
+      ${filtered.length > 0 ? `
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+          ${filtered.map(m => renderExpandableMemberCard(m)).join('')}
+        </div>
+      ` : `
+        <div class="glass-panel rounded-2xl p-8 text-center border border-slate-800 space-y-2">
+          <p class="text-sm font-bold text-slate-300">
+            ${view === 'performance' ? 'Nenhum voluntário avaliado por função ainda.' : 'Nenhum voluntário encontrado com esse filtro.'}
+          </p>
+          ${view === 'performance' ? `<p class="text-xs text-slate-400">Clique no card <strong>Total Voluntários</strong>, abra qualquer voluntário e clique em <strong>Avaliar</strong> para registrar notas por função.</p>` : ''}
+        </div>
+      `}
+    `;
+  } else if (view === 'roles') {
+    const allRoleKeys = state.roles.map(r => `r_${r.id}`);
+    const anyExpanded = allRoleKeys.some(k => expandedMap[k]);
+
+    mainSectionHtml = `
+      <div class="flex items-center justify-between px-1 text-xs text-slate-400">
+        <span><strong class="text-slate-200">${state.roles.length}</strong> funções oficiais da mídia</span>
+        <button
+          type="button"
+          onclick="toggleAllDashboardCards(${!anyExpanded}, ${JSON.stringify(allRoleKeys).replace(/"/g, '&quot;')})"
+          class="no-btn-scale inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white transition">
+          <i data-lucide="${anyExpanded ? 'chevron-up' : 'chevron-down'}" class="w-3.5 h-3.5"></i>
+          <span>${anyExpanded ? 'Recolher todos' : 'Expandir todos'}</span>
+        </button>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+        ${state.roles.map(role => {
+          const key = `r_${role.id}`;
+          const isExpanded = Boolean(expandedMap[key]);
+          const qualified = state.members.filter(m => Array.isArray(m.skills) && m.skills.includes(role.id));
+          return `
+            <div class="rounded-2xl border transition ${isExpanded ? 'bg-slate-900/95 border-amber-500/50 shadow-md' : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'}">
+              <button
+                type="button"
+                onclick="toggleDashboardCard('${key}')"
+                class="no-btn-scale no-btn-upper w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  <span class="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${role.badgeClass}">
+                    <i data-lucide="${role.icon}" class="w-4 h-4"></i>
+                  </span>
+                  <div class="min-w-0">
+                    <div class="text-xs font-display font-bold text-white uppercase tracking-wide truncate">${escapeHTML(role.shortName)}</div>
+                    <div class="text-[10px] text-slate-400 truncate mt-0.5">${escapeHTML(role.category)} • ${qualified.length} habilitados</div>
+                  </div>
+                </div>
+                <i data-lucide="${isExpanded ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4 text-slate-400 shrink-0"></i>
+              </button>
+              ${isExpanded ? `
+                <div class="px-3.5 pb-3.5 pt-2 border-t border-slate-800/80 space-y-2 text-xs">
+                  <p class="text-[11px] text-slate-400">📍 ${escapeHTML(role.station || 'Templo Sede')}</p>
+                  <div class="flex flex-wrap gap-1.5">
+                    ${qualified.length > 0 ? qualified.map(m => `
+                      <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-[10px] font-semibold">
+                        ${escapeHTML(m.name)}
+                      </span>
+                    `).join('') : `<span class="text-[11px] text-slate-500 italic">Nenhum voluntário vinculado</span>`}
+                  </div>
+                </div>
+              ` : ''}
             </div>
-            <div class="min-w-0">
-              <div class="flex flex-wrap items-center gap-2">
-                <span class="text-[10px] font-bold uppercase px-2 py-0.5 rounded-full badge-theme-cyan">Próximo Culto</span>
-                <span class="text-xs text-slate-400 font-semibold">${nextSchedule.callTime} chegada • ${nextSchedule.startTime} início</span>
-                ${totalSwaps > 0 ? `<span class="text-[10px] font-bold px-2 py-0.5 rounded-full badge-theme-rose">${totalSwaps} pedido(s) de troca</span>` : ''}
-              </div>
-              <h2 class="text-base sm:text-lg font-display font-extrabold text-white mt-0.5 truncate">${escapeHTML(nextSchedule.title)}</h2>
-              <p class="text-xs text-slate-400">
-                <strong>${nextSchedule.assignments.length}/${nextTarget}</strong> escalados • <strong class="text-emerald-400">${nextConfirmed} confirmados</strong>
-              </p>
-            </div>
+          `;
+        }).join('')}
+      </div>
+    `;
+  } else if (view === 'schedule') {
+    mainSectionHtml = !nextSchedule
+      ? `<div class="glass-panel rounded-2xl p-8 text-center text-xs text-slate-400">Nenhum culto programado no momento.</div>`
+      : `
+        <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <div class="text-xs font-bold text-amber-400 uppercase">${nextDate.full} • ${nextSchedule.callTime} chegada | ${nextSchedule.startTime} início</div>
+            <h2 class="text-base font-display font-extrabold text-white mt-0.5">${escapeHTML(nextSchedule.title)}</h2>
+            <p class="text-xs text-slate-400">${nextSchedule.assignments.length}/${nextTarget} escalados • ${nextConfirmed} confirmados</p>
           </div>
           <button
             type="button"
             onclick="selectSchedule('${nextSchedule.id}'); setActiveTab('schedules');"
-            class="no-btn-scale px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition shrink-0">
-            Ver Escala Completa →
+            class="no-btn-scale px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">
+            Gerenciar Escala Completa →
           </button>
         </div>
-      ` : ''}
 
-      <!-- Melhores Rendimentos por Função (Compacto) -->
-      ${topEvaluated.length > 0 ? `
-        <div class="glass-panel rounded-2xl p-4 sm:p-5 border border-slate-800/90 space-y-3">
-          <div class="flex items-center justify-between gap-2">
-            <div>
-              <h3 class="text-sm sm:text-base font-display font-extrabold text-white flex items-center gap-2">
-                <i data-lucide="award" class="w-4 h-4 text-emerald-400"></i>
-                <span>Melhores Rendimentos por Função</span>
-              </h3>
-              <p class="text-[11px] text-slate-400">Baseado no histórico de avaliações por posição para ajudar na montagem da escala</p>
-            </div>
-            ${canManage ? `
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+          ${nextSchedule.assignments.map(a => {
+            const m = getMemberById(a.memberId);
+            const r = getRoleById(a.roleId);
+            if (!m) return '';
+            const st = a.status === 'confirmed' ? '✅ OK' : a.status === 'swap_requested' ? '⚠️ Troca' : '⏳ Pendente';
+            return renderExpandableMemberCard(m, `${r?.shortName || a.roleId} (${st})`);
+          }).join('')}
+        </div>
+      `;
+  } else if (view === 'highlights') {
+    mainSectionHtml = `
+      <div class="space-y-4">
+        ${renderBirthdayWidget()}
+        ${renderTopRankingBanner()}
+      </div>
+    `;
+  }
+
+  return `
+    <div class="space-y-5 animate-view">
+      <!-- Breadcrumb + Título + Ações (Estilo MIEADI) -->
+      <div class="space-y-2">
+        <div class="text-[11px] text-slate-500 flex items-center gap-1.5">
+          <span>${escapeHTML(cfg.appName || 'AD MÍDIA HUB')}</span>
+          <span>›</span>
+          <span class="text-slate-300 font-semibold">Dashboard Geral</span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="layout-dashboard" class="w-6 h-6 text-slate-300"></i>
+              <span>Dashboard Geral</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Gerencie voluntários, funções, escalas e rendimento • ${state.members.length} voluntários cadastrados
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            ${canMark ? `
               <button
                 type="button"
-                onclick="setActiveTab('members')"
-                class="no-btn-scale px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-bold transition shrink-0">
-                Avaliar Equipe
+                onclick="openScanAttendanceModal()"
+                class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-xs transition">
+                <i data-lucide="scan-line" class="w-3.5 h-3.5 text-emerald-400"></i>
+                <span>Frequência QR</span>
+              </button>
+            ` : ''}
+            ${isDirector ? `
+              <button
+                type="button"
+                onclick="openMemberModal()"
+                class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Novo Voluntário</span>
               </button>
             ` : ''}
           </div>
-          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-            ${topEvaluated.map(({ member, perf }) => `
-              <div class="p-3 rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-between gap-2">
-                <div class="min-w-0">
-                  <div class="text-xs font-bold text-white truncate">${escapeHTML(member.name)}</div>
-                  <div class="text-[11px] text-emerald-300 font-semibold truncate">🏆 ${escapeHTML(perf.bestRole.roleName)}</div>
-                </div>
-                <div class="flex items-center gap-1.5 shrink-0">
-                  <span class="px-2 py-0.5 rounded-lg badge-theme-emerald text-xs font-display font-extrabold">★ ${perf.bestRole.avg.toFixed(1)}</span>
-                  ${canManage ? `
-                    <button
-                      type="button"
-                      onclick="openEvaluationModal('${member.id}', 'history')"
-                      title="Ver histórico completo"
-                      class="no-btn-scale p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 transition">
-                      <i data-lucide="bar-chart-2" class="w-3.5 h-3.5"></i>
-                    </button>
-                  ` : ''}
-                </div>
-              </div>
-            `).join('')}
-          </div>
         </div>
-      ` : ''}
+      </div>
 
-      <!-- Aniversariantes da Semana -->
-      ${renderBirthdayWidget()}
+      <!-- 5 KPI Cards Horizontais em Linha Única (Estilo MIEADI) -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        <!-- KPI 1: Total Voluntários -->
+        <button
+          type="button"
+          onclick="setDashboardView('members')"
+          class="no-btn-scale no-btn-upper rounded-2xl p-4 text-left border transition flex items-center justify-between gap-2 ${
+            view === 'members'
+              ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+              : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+          }">
+          <div>
+            <span class="block text-[11px] font-medium text-slate-400">Voluntários</span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${state.members.length}</span>
+          </div>
+          <span class="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-500/25 text-blue-400 flex items-center justify-center shrink-0">
+            <i data-lucide="users" class="w-4 h-4"></i>
+          </span>
+        </button>
 
-      <!-- Ranking de Engajamento & Top 5 -->
-      ${renderTopRankingBanner()}
+        <!-- KPI 2: Funções Ativas -->
+        <button
+          type="button"
+          onclick="setDashboardView('roles')"
+          class="no-btn-scale no-btn-upper rounded-2xl p-4 text-left border transition flex items-center justify-between gap-2 ${
+            view === 'roles'
+              ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+              : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+          }">
+          <div>
+            <span class="block text-[11px] font-medium text-slate-400">Funções</span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${state.roles.length}</span>
+          </div>
+          <span class="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/25 text-indigo-400 flex items-center justify-center shrink-0">
+            <i data-lucide="layers" class="w-4 h-4"></i>
+          </span>
+        </button>
+
+        <!-- KPI 3: Próximo Culto -->
+        <button
+          type="button"
+          onclick="setDashboardView('schedule')"
+          class="no-btn-scale no-btn-upper rounded-2xl p-4 text-left border transition flex items-center justify-between gap-2 ${
+            view === 'schedule'
+              ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+              : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+          }">
+          <div>
+            <span class="block text-[11px] font-medium text-slate-400">Próx. Culto</span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${nextSchedule ? `${nextSchedule.assignments.length}/${nextTarget}` : '0'}</span>
+          </div>
+          <span class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/25 text-emerald-400 flex items-center justify-center shrink-0">
+            <i data-lucide="calendar-check-2" class="w-4 h-4"></i>
+          </span>
+        </button>
+
+        <!-- KPI 4: Avaliados p/ Função -->
+        <button
+          type="button"
+          onclick="setDashboardView('performance')"
+          class="no-btn-scale no-btn-upper rounded-2xl p-4 text-left border transition flex items-center justify-between gap-2 ${
+            view === 'performance'
+              ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+              : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+          }">
+          <div>
+            <span class="block text-[11px] font-medium text-slate-400">Aval. Função</span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${evaluatedMembers.length}</span>
+          </div>
+          <span class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/25 text-amber-400 flex items-center justify-center shrink-0">
+            <i data-lucide="award" class="w-4 h-4"></i>
+          </span>
+        </button>
+
+        <!-- KPI 5: Aniversariantes & Ranking -->
+        <button
+          type="button"
+          onclick="setDashboardView('highlights')"
+          class="no-btn-scale no-btn-upper rounded-2xl p-4 text-left border transition flex items-center justify-between gap-2 col-span-2 sm:col-span-1 ${
+            view === 'highlights'
+              ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+              : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+          }">
+          <div>
+            <span class="block text-[11px] font-medium text-slate-400">Anivers. / Top</span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${bdayCount}</span>
+          </div>
+          <span class="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/25 text-teal-400 flex items-center justify-center shrink-0">
+            <i data-lucide="trophy" class="w-4 h-4"></i>
+          </span>
+        </button>
+      </div>
+
+      <!-- Conteúdo Principal Dinâmico (Busca + Cards Expansíveis 3 Colunas) -->
+      ${mainSectionHtml}
     </div>
   `;
 }
