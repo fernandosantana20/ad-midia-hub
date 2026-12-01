@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER OFFLINE-FIRST (PWA)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v53-google-oauth-ativado-producao';
+const CACHE_NAME = 'ad-midia-hub-cache-v54-fix-grid-voluntarios-alceni';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

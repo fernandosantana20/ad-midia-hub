@@ -8713,7 +8713,7 @@ function renderMembersTab() {
       ` : ''}
 
       <!-- Members Grid Responsivo (Celular, Tablet e Computador) -->
-      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5 gap-4">
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         ${sortedMembers.map(member => {
           // Count how many times scheduled
           const scheduledCount = state.schedules.reduce(
@@ -8796,7 +8796,6 @@ function renderMembersTab() {
                     </button>
                   ` : ''}
                 </div>
-              </div>
 
                 <!-- Validação 0 a 10 por Estrelas (Exclusivo Líder / Diretor / Dev) -->
                 <div class="mt-4">
