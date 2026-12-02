@@ -426,7 +426,10 @@ async function pushToCloud() {
   try {
     const res = await fetch(PRIMARY_CLOUD_API, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'X-ADMidia-Client': 'web-v2'
+      },
       body: bodyStr
     });
     if (res.ok) {
@@ -769,6 +772,27 @@ function normalizeLoadedState() {
     if (!Array.isArray(m.evaluationHistory)) {
       m.evaluationHistory = [];
     }
+    // Sanitizar IDs legados de funções órfãs para funções oficiais
+    if (Array.isArray(m.skills)) {
+      const legacyMap = {
+        corte_mesa: 'corte_live',
+        fotografia_feed: 'fotografo',
+        fotografia_stories: 'storymaker',
+        social_media_ao_vivo: 'social_media',
+        cinegrafista_3: 'role_1794886302801',
+        iluminacao: 'role_1794889534862',
+        editor_corte: 'editor_video'
+      };
+      const validIds = new Set(state.roles.map(r => r.id));
+      const cleanSkills = [];
+      m.skills.forEach(sk => {
+        const mapped = legacyMap[sk] || sk;
+        if (validIds.has(mapped) && !cleanSkills.includes(mapped)) {
+          cleanSkills.push(mapped);
+        }
+      });
+      m.skills = cleanSkills;
+    }
     if (m.id === 'm22' && (!m.roleType || m.roleType === 'member')) {
       m.roleType = 'leader';
       m.canMarkAttendance = true;
@@ -964,8 +988,18 @@ async function fetchCloudMembersSilently() {
   } catch (_) {}
 }
 
+let _failedLoginAttempts = 0;
+let _loginLockedUntil = 0;
+
 async function handleGmailLogin(e) {
   e.preventDefault();
+  const nowMs = Date.now();
+  if (_loginLockedUntil > nowMs) {
+    const secs = Math.ceil((_loginLockedUntil - nowMs) / 1000);
+    showToast(`🔒 Muitas tentativas incorretas. Aguarde ${secs}s para tentar novamente.`, 'rose');
+    return;
+  }
+
   const input = document.getElementById('gmail-login-input');
   const passInput = document.getElementById('gmail-password-input');
   const email = (input?.value || '').trim().toLowerCase();
@@ -1013,10 +1047,19 @@ async function handleGmailLogin(e) {
     (isFernando && (password === '123456' || password === 'N@ndo201807' || password === 'midia123'));
 
   if (!passValid) {
-    showToast('Senha incorreta! Verifique sua senha de acesso (toque no olho para conferir).', 'rose');
+    _failedLoginAttempts += 1;
+    if (_failedLoginAttempts >= 5) {
+      _loginLockedUntil = Date.now() + 30000;
+      _failedLoginAttempts = 0;
+      showToast('🔒 5 tentativas incorretas. Acesso pausado por 30 segundos por segurança.', 'rose');
+    } else {
+      showToast(`Senha incorreta! (${5 - _failedLoginAttempts} tentativa(s) restante(s) — toque no olho para conferir).`, 'rose');
+    }
     return;
   }
 
+  _failedLoginAttempts = 0;
+  _loginLockedUntil = 0;
   state.authEmail = matchedMember.email;
   state.activeMemberId = matchedMember.id;
   const isAdminOrDirector = isPrivilegedUser(matchedMember);
@@ -11087,6 +11130,36 @@ function renderDashboardTab() {
   const bdayData = typeof getBirthdayData === 'function' ? getBirthdayData() : { birthdays: [] };
   const bdayCount = Array.isArray(bdayData.birthdays) ? bdayData.birthdays.length : 0;
 
+  // Presentes Hoje em Tempo Real (data local YYYY-MM-DD)
+  const nowLocal = new Date();
+  const todayIso = `${nowLocal.getFullYear()}-${String(nowLocal.getMonth() + 1).padStart(2, '0')}-${String(nowLocal.getDate()).padStart(2, '0')}`;
+  const todayBR = `${String(nowLocal.getDate()).padStart(2, '0')}/${String(nowLocal.getMonth() + 1).padStart(2, '0')}/${nowLocal.getFullYear()}`;
+  const todayPresentList = [];
+  state.members.forEach(m => {
+    const logsToday = (Array.isArray(m.attendanceLogs) ? m.attendanceLogs : []).filter(l => {
+      const d = String(l.date || '').trim();
+      return d === todayIso || d === todayBR || d.startsWith(todayIso);
+    });
+    if (logsToday.length > 0) {
+      todayPresentList.push({ member: m, log: logsToday[0] });
+    }
+  });
+  todayPresentList.sort((a, b) => String(b.log.time || '').localeCompare(String(a.log.time || '')));
+
+  // Pendências de Confirmação & Pedidos de Troca nas Escalas
+  const pendingItems = [];
+  state.schedules.forEach(s => {
+    (s.assignments || []).forEach(a => {
+      if (a.status === 'pending' || a.status === 'swap_requested') {
+        const m = getMemberById(a.memberId);
+        const r = getRoleById(a.roleId);
+        if (m) {
+          pendingItems.push({ schedule: s, assign: a, member: m, role: r });
+        }
+      }
+    });
+  });
+
   // Filtragem & Ordenação de Voluntários para a grade principal (modelo MIEADI)
   const filterAndSortMembers = (sourceList) => {
     let list = sourceList.filter(m => {
@@ -11412,6 +11485,114 @@ function renderDashboardTab() {
           }).join('')}
         </div>
       `;
+  } else if (view === 'present_today') {
+    mainSectionHtml = `
+      <div class="glass-panel rounded-2xl p-4 border border-emerald-500/30 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="flex items-center gap-2 text-xs font-bold text-emerald-400 uppercase">
+            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+            <span>Presença em Tempo Real • Hoje (${todayBR})</span>
+          </div>
+          <h2 class="text-base font-display font-extrabold text-white mt-0.5">
+            ${todayPresentList.length} de ${state.members.length} voluntários presentes hoje
+          </h2>
+          <p class="text-xs text-slate-400">Atualizado automaticamente conforme as leituras de QR Code são registradas na nuvem.</p>
+        </div>
+        <div class="flex flex-wrap items-center gap-2">
+          ${canMark ? `
+            <button
+              type="button"
+              onclick="openScanAttendanceModal()"
+              class="no-btn-scale px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center gap-1.5 transition">
+              <i data-lucide="scan-line" class="w-3.5 h-3.5"></i>
+              <span>Marcar Presença QR</span>
+            </button>
+          ` : ''}
+          <button
+            type="button"
+            onclick="syncFromCloud(false)"
+            class="no-btn-scale px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 font-bold text-xs flex items-center gap-1.5 transition">
+            <i data-lucide="refresh-cw" class="w-3.5 h-3.5"></i>
+            <span>Atualizar Agora</span>
+          </button>
+        </div>
+      </div>
+
+      ${todayPresentList.length > 0 ? `
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+          ${todayPresentList.map(({ member, log }) =>
+            renderExpandableMemberCard(member, `✓ ${log.time || 'Hoje'} (${log.verifiedBy || 'QR'})`)
+          ).join('')}
+        </div>
+      ` : `
+        <div class="glass-panel rounded-2xl p-8 text-center border border-slate-800 space-y-2">
+          <div class="text-sm font-bold text-slate-300">Nenhuma presença registrada hoje (${todayBR}) ainda.</div>
+          <p class="text-xs text-slate-400">Assim que os voluntários passarem o QR Code na chegada, eles aparecerão aqui em tempo real.</p>
+        </div>
+      `}
+    `;
+  } else if (view === 'pending') {
+    mainSectionHtml = `
+      <div class="glass-panel rounded-2xl p-4 border border-amber-500/30 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div class="text-xs font-bold text-amber-400 uppercase">Atenção da Liderança</div>
+          <h2 class="text-base font-display font-extrabold text-white mt-0.5">
+            ${pendingItems.length} pendência(s) de confirmação ou pedido(s) de troca
+          </h2>
+          <p class="text-xs text-slate-400">Confirme ou envie lembrete no WhatsApp com 1 clique diretamente daqui.</p>
+        </div>
+        <button
+          type="button"
+          onclick="setActiveTab('schedules')"
+          class="no-btn-scale px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-bold text-xs transition">
+          Abrir Tela de Escalas →
+        </button>
+      </div>
+
+      ${pendingItems.length > 0 ? `
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+          ${pendingItems.map(({ schedule, assign, member, role }) => {
+            const isSwap = assign.status === 'swap_requested';
+            return `
+              <div class="rounded-2xl p-3.5 bg-slate-900/75 border ${isSwap ? 'border-rose-500/45' : 'border-slate-800/90'} flex flex-col justify-between gap-3">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="min-w-0">
+                    <div class="text-xs font-display font-bold text-white uppercase truncate">${escapeHTML(member.name)}</div>
+                    <div class="text-[11px] text-amber-300 font-semibold truncate mt-0.5">${escapeHTML(role?.shortName || assign.roleId)} • ${escapeHTML(schedule.title)}</div>
+                    ${assign.swapNote ? `<div class="text-[10px] text-rose-300 mt-1 italic">"${escapeHTML(assign.swapNote)}"</div>` : ''}
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${isSwap ? 'badge-theme-rose' : 'badge-theme-amber'}">
+                    ${isSwap ? '⚠ Troca' : '⏳ Pendente'}
+                  </span>
+                </div>
+                ${isDirector ? `
+                  <div class="flex items-center gap-1.5 pt-2 border-t border-slate-800/80">
+                    <button
+                      type="button"
+                      onclick="toggleAssignmentStatus('${schedule.id}', '${assign.roleId}', 'confirmed')"
+                      class="no-btn-scale flex-1 py-1.5 px-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 text-[11px] font-bold transition">
+                      ✓ Confirmar
+                    </button>
+                    <button
+                      type="button"
+                      onclick="sendIndividualWhatsAppReminder('${schedule.id}', '${assign.roleId}', '${member.id}')"
+                      class="no-btn-scale py-1.5 px-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-[11px] font-bold flex items-center gap-1 transition">
+                      <i data-lucide="send" class="w-3 h-3"></i>
+                      <span>Avisar</span>
+                    </button>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      ` : `
+        <div class="glass-panel rounded-2xl p-8 text-center border border-emerald-500/25 space-y-1">
+          <div class="text-sm font-bold text-emerald-300">✅ Tudo confirmado!</div>
+          <p class="text-xs text-slate-400">Nenhuma confirmação pendente ou pedido de troca nas escalas ativas.</p>
+        </div>
+      `}
+    `;
   } else if (view === 'highlights') {
     mainSectionHtml = `
       <div class="space-y-4">
@@ -11422,7 +11603,7 @@ function renderDashboardTab() {
   }
 
   return `
-    <div class="space-y-5 animate-view">
+    <div class="space-y-4 animate-view">
       <!-- Breadcrumb + Título + Ações (Estilo MIEADI) -->
       <div class="space-y-2">
         <div class="text-[11px] text-slate-500 flex items-center gap-1.5">
@@ -11438,7 +11619,7 @@ function renderDashboardTab() {
               <span>Dashboard Geral</span>
             </h1>
             <p class="text-xs text-slate-400 mt-0.5">
-              Gerencie voluntários, funções, escalas e rendimento • ${state.members.length} voluntários cadastrados
+              Central em tempo real • <strong>${state.members.length}</strong> voluntários • <strong class="text-emerald-400">${todayPresentList.length} presente(s) hoje</strong>
             </p>
           </div>
 
@@ -11447,12 +11628,19 @@ function renderDashboardTab() {
               <button
                 type="button"
                 onclick="openScanAttendanceModal()"
-                class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-xs transition">
-                <i data-lucide="scan-line" class="w-3.5 h-3.5 text-emerald-400"></i>
+                class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs shadow-sm transition">
+                <i data-lucide="scan-line" class="w-3.5 h-3.5"></i>
                 <span>Frequência QR</span>
               </button>
             ` : ''}
             ${isDirector ? `
+              <button
+                type="button"
+                onclick="openNewScheduleModal()"
+                class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-xs transition">
+                <i data-lucide="calendar-plus" class="w-3.5 h-3.5 text-amber-400"></i>
+                <span>Nova Escala</span>
+              </button>
               <button
                 type="button"
                 onclick="openMemberModal()"
@@ -11465,19 +11653,19 @@ function renderDashboardTab() {
         </div>
       </div>
 
-      <!-- 5 KPI Cards Horizontais em Linha Única (Estilo MIEADI) -->
-      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+      <!-- 6 KPI Cards Horizontais em Linha Única (Com Presentes Hoje AO VIVO & Pendências) -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
         <!-- KPI 1: Total Voluntários -->
         <button
           type="button"
           onclick="setDashboardView('members')"
-          class="no-btn-scale no-btn-upper rounded-2xl p-4 text-left border transition flex items-center justify-between gap-2 ${
+          class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
             view === 'members'
               ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
               : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
           }">
-          <div>
-            <span class="block text-[11px] font-medium text-slate-400">Voluntários</span>
+          <div class="min-w-0">
+            <span class="block text-[11px] font-medium text-slate-400 truncate">Total Voluntários</span>
             <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${state.members.length}</span>
           </div>
           <span class="w-9 h-9 rounded-xl bg-blue-500/15 border border-blue-500/25 text-blue-400 flex items-center justify-center shrink-0">
@@ -11485,21 +11673,24 @@ function renderDashboardTab() {
           </span>
         </button>
 
-        <!-- KPI 2: Funções Ativas -->
+        <!-- KPI 2: Presentes Hoje em Tempo Real -->
         <button
           type="button"
-          onclick="setDashboardView('roles')"
-          class="no-btn-scale no-btn-upper rounded-2xl p-4 text-left border transition flex items-center justify-between gap-2 ${
-            view === 'roles'
-              ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
-              : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+          onclick="setDashboardView('present_today')"
+          class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
+            view === 'present_today'
+              ? 'bg-slate-900/95 border-emerald-500 ring-1 ring-emerald-500/40 shadow'
+              : 'bg-slate-900/60 border-slate-800/90 hover:border-emerald-500/40'
           }">
-          <div>
-            <span class="block text-[11px] font-medium text-slate-400">Funções</span>
-            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${state.roles.length}</span>
+          <div class="min-w-0">
+            <span class="flex items-center gap-1 text-[11px] font-semibold text-emerald-400 truncate">
+              <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
+              <span>Presentes Hoje</span>
+            </span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${todayPresentList.length}</span>
           </div>
-          <span class="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/25 text-indigo-400 flex items-center justify-center shrink-0">
-            <i data-lucide="layers" class="w-4 h-4"></i>
+          <span class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/25 text-emerald-400 flex items-center justify-center shrink-0">
+            <i data-lucide="user-check" class="w-4 h-4"></i>
           </span>
         </button>
 
@@ -11507,54 +11698,117 @@ function renderDashboardTab() {
         <button
           type="button"
           onclick="setDashboardView('schedule')"
-          class="no-btn-scale no-btn-upper rounded-2xl p-4 text-left border transition flex items-center justify-between gap-2 ${
+          class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
             view === 'schedule'
               ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
               : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
           }">
-          <div>
-            <span class="block text-[11px] font-medium text-slate-400">Próx. Culto</span>
+          <div class="min-w-0">
+            <span class="block text-[11px] font-medium text-slate-400 truncate">Próx. Culto</span>
             <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${nextSchedule ? `${nextSchedule.assignments.length}/${nextTarget}` : '0'}</span>
           </div>
-          <span class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/25 text-emerald-400 flex items-center justify-center shrink-0">
+          <span class="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/25 text-cyan-400 flex items-center justify-center shrink-0">
             <i data-lucide="calendar-check-2" class="w-4 h-4"></i>
           </span>
         </button>
 
-        <!-- KPI 4: Avaliados p/ Função -->
+        <!-- KPI 4: Pendências & Trocas -->
         <button
           type="button"
-          onclick="setDashboardView('performance')"
-          class="no-btn-scale no-btn-upper rounded-2xl p-4 text-left border transition flex items-center justify-between gap-2 ${
-            view === 'performance'
+          onclick="setDashboardView('pending')"
+          class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
+            view === 'pending'
               ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
               : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
           }">
-          <div>
-            <span class="block text-[11px] font-medium text-slate-400">Aval. Função</span>
-            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${evaluatedMembers.length}</span>
+          <div class="min-w-0">
+            <span class="block text-[11px] font-medium text-slate-400 truncate">Pendências</span>
+            <span class="block text-2xl font-display font-extrabold ${pendingItems.length > 0 ? 'text-amber-300' : 'text-emerald-400'} mt-1 leading-none">${pendingItems.length}</span>
           </div>
-          <span class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/25 text-amber-400 flex items-center justify-center shrink-0">
-            <i data-lucide="award" class="w-4 h-4"></i>
+          <span class="w-9 h-9 rounded-xl bg-rose-500/15 border border-rose-500/25 text-rose-400 flex items-center justify-center shrink-0">
+            <i data-lucide="bell-ring" class="w-4 h-4"></i>
           </span>
         </button>
 
-        <!-- KPI 5: Aniversariantes & Ranking -->
+        <!-- KPI 5: Funções & Avaliações -->
+        <button
+          type="button"
+          onclick="setDashboardView('roles')"
+          class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
+            view === 'roles'
+              ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+              : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+          }">
+          <div class="min-w-0">
+            <span class="block text-[11px] font-medium text-slate-400 truncate">Funções</span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${state.roles.length}</span>
+          </div>
+          <span class="w-9 h-9 rounded-xl bg-indigo-500/15 border border-indigo-500/25 text-indigo-400 flex items-center justify-center shrink-0">
+            <i data-lucide="layers" class="w-4 h-4"></i>
+          </span>
+        </button>
+
+        <!-- KPI 6: Aniversariantes & Top 5 -->
         <button
           type="button"
           onclick="setDashboardView('highlights')"
-          class="no-btn-scale no-btn-upper rounded-2xl p-4 text-left border transition flex items-center justify-between gap-2 col-span-2 sm:col-span-1 ${
+          class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
             view === 'highlights'
               ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
               : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
           }">
-          <div>
-            <span class="block text-[11px] font-medium text-slate-400">Anivers. / Top</span>
+          <div class="min-w-0">
+            <span class="block text-[11px] font-medium text-slate-400 truncate">Anivers. / Top</span>
             <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${bdayCount}</span>
           </div>
-          <span class="w-9 h-9 rounded-xl bg-teal-500/15 border border-teal-500/25 text-teal-400 flex items-center justify-center shrink-0">
+          <span class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/25 text-amber-400 flex items-center justify-center shrink-0">
             <i data-lucide="trophy" class="w-4 h-4"></i>
           </span>
+        </button>
+      </div>
+
+      <!-- Barra Compacta de Acesso Rápido (1 Tela Só) -->
+      <div class="flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          onclick="setDashboardView('performance')"
+          class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11px] font-bold border transition ${
+            view === 'performance'
+              ? 'bg-amber-500/15 text-amber-300 border-amber-500/40'
+              : 'bg-slate-900/70 text-slate-300 border-slate-800 hover:border-slate-700 hover:text-white'
+          }">
+          <i data-lucide="award" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Avaliados p/ Função (${evaluatedMembers.length})</span>
+        </button>
+        ${canManage ? `
+          <button
+            type="button"
+            onclick="exportCanteenReportPDF()"
+            class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 text-[11px] font-semibold transition">
+            <i data-lucide="file-text" class="w-3.5 h-3.5 text-amber-400"></i>
+            <span>Lista Cantina (PDF)</span>
+          </button>
+          <button
+            type="button"
+            onclick="exportAttendanceReportPDF()"
+            class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 text-[11px] font-semibold transition">
+            <i data-lucide="clipboard-check" class="w-3.5 h-3.5 text-emerald-400"></i>
+            <span>Relatório Frequência</span>
+          </button>
+        ` : ''}
+        <button
+          type="button"
+          onclick="setActiveTab('schedules')"
+          class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 text-[11px] font-semibold transition">
+          <i data-lucide="calendar-days" class="w-3.5 h-3.5 text-cyan-400"></i>
+          <span>Todas as Escalas</span>
+        </button>
+        <button
+          type="button"
+          onclick="syncFromCloud(false)"
+          class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-900/70 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 text-[11px] font-semibold transition ml-auto">
+          <i data-lucide="refresh-cw" class="w-3.5 h-3.5 text-emerald-400"></i>
+          <span>Sincronizar Agora</span>
         </button>
       </div>
 

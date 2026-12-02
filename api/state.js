@@ -186,17 +186,25 @@ async function writeToTmp(dataObj) {
 // ----------------------------------------------------------------------------
 export default async function handler(req, res) {
   const origin = req.headers?.origin || '';
-  if (isAllowedOrigin(origin)) {
+  const originAllowed = isAllowedOrigin(origin);
+  if (originAllowed) {
     res.setHeader('Access-Control-Allow-Origin', origin || 'https://ad-midia-hub.vercel.app');
     res.setHeader('Vary', 'Origin');
   }
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
-  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, X-ADMidia-Client');
   res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'DENY');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate');
 
   if (req.method === 'OPTIONS') {
-    return res.status(200).end();
+    return res.status(originAllowed ? 200 : 403).end();
+  }
+
+  // Bloqueio estrito de origens externas não autorizadas em escrita (POST)
+  if (req.method === 'POST' && origin && !originAllowed) {
+    return res.status(403).json({ ok: false, error: 'Origem não autorizada' });
   }
 
   const hasBlobToken = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
@@ -263,6 +271,16 @@ export default async function handler(req, res) {
 
       if (!body || !Array.isArray(body.members) || !Array.isArray(body.roles)) {
         return res.status(400).json({ ok: false, error: 'Payload inválido' });
+      }
+
+      // Proteção anti-wipe: impede apagar acidentalmente toda a base de voluntários ou funções
+      if (body.members.length === 0 || body.roles.length === 0) {
+        return res.status(400).json({ ok: false, error: 'Bloqueado: não é permitido sobrescrever com lista vazia' });
+      }
+
+      const serializedSize = Buffer.byteLength(JSON.stringify(body), 'utf8');
+      if (serializedSize > 5 * 1024 * 1024) {
+        return res.status(413).json({ ok: false, error: 'Payload excede limite seguro de 5MB' });
       }
 
       const payloadToSave = {

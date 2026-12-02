@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v58-limpeza-duplicados-protecao-normalize';
+const CACHE_NAME = 'ad-midia-hub-cache-v59-seguranca-dashboard-tempo-real-pendencias';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
