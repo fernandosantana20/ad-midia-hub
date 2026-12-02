@@ -732,35 +732,35 @@ function normalizeLoadedState() {
     }
   });
 
-  // Garantir que INITIAL_MEMBERS não recrie cadastros duplicados (compara ID, nome sem acento ou últimos 8 dígitos do telefone)
+  // Enriquecer apenas metadados faltantes em membros EXISTENTES — NUNCA ressuscitar voluntários excluídos!
   const normKey = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
   const phoneKey = (p) => {
     const d = String(p || '').replace(/\D/g, '');
     return d.length >= 8 ? d.slice(-8) : '';
   };
 
-  let addedNewInitialMembers = false;
-  (window.INITIAL_MEMBERS || []).forEach(initMem => {
-    const initNormName = normKey(initMem.name);
-    const initPhone = phoneKey(initMem.phone);
-    const existing = state.members.find(m =>
-      m.id === initMem.id ||
-      (initNormName && normKey(m.name) === initNormName) ||
-      (initPhone && phoneKey(m.phone) === initPhone)
-    );
-    if (!existing) {
-      state.members.push(JSON.parse(JSON.stringify(initMem)));
-      addedNewInitialMembers = true;
-    } else {
-      if (initMem.nickname && !existing.nickname) existing.nickname = initMem.nickname;
-      if (initMem.age && !existing.age) existing.age = initMem.age;
-      if (initMem.congregation && (!existing.congregation || existing.congregation === '--')) existing.congregation = initMem.congregation;
-      if (initMem.experienceTime && !existing.experienceTime) existing.experienceTime = initMem.experienceTime;
-      if (initMem.phone && !existing.phone) existing.phone = initMem.phone;
-      if (initMem.birthDate && !existing.birthDate) existing.birthDate = initMem.birthDate;
-      if (initMem.memberCardNumber && !existing.memberCardNumber) existing.memberCardNumber = initMem.memberCardNumber;
-    }
-  });
+  if (state.members.length === 0) {
+    state.members = JSON.parse(JSON.stringify(window.INITIAL_MEMBERS || []));
+  } else {
+    (window.INITIAL_MEMBERS || []).forEach(initMem => {
+      const initNormName = normKey(initMem.name);
+      const initPhone = phoneKey(initMem.phone);
+      const existing = state.members.find(m =>
+        m.id === initMem.id ||
+        (initNormName && normKey(m.name) === initNormName) ||
+        (initPhone && phoneKey(m.phone) === initPhone)
+      );
+      if (existing) {
+        if (initMem.nickname && !existing.nickname) existing.nickname = initMem.nickname;
+        if (initMem.age && !existing.age) existing.age = initMem.age;
+        if (initMem.congregation && (!existing.congregation || existing.congregation === '--')) existing.congregation = initMem.congregation;
+        if (initMem.experienceTime && !existing.experienceTime) existing.experienceTime = initMem.experienceTime;
+        if (initMem.phone && !existing.phone) existing.phone = initMem.phone;
+        if (initMem.birthDate && !existing.birthDate) existing.birthDate = initMem.birthDate;
+        if (initMem.memberCardNumber && !existing.memberCardNumber) existing.memberCardNumber = initMem.memberCardNumber;
+      }
+    });
+  }
 
   state.members.forEach(m => {
     const initialRef = window.INITIAL_MEMBERS.find(im => im.id === m.id);
@@ -867,11 +867,6 @@ function normalizeLoadedState() {
 
   if (!state.selectedScheduleId && state.schedules.length > 0) {
     state.selectedScheduleId = state.schedules[0].id;
-  }
-
-  if (addedNewInitialMembers) {
-    saveLocalCacheOnly();
-    pushToCloud();
   }
 }
 

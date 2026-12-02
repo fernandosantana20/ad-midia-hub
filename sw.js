@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v67-avaliacao-restrita-lideranca-dev';
+const CACHE_NAME = 'ad-midia-hub-cache-v68-fix-exclusao-voluntario-permanente';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
