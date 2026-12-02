@@ -690,11 +690,21 @@ function normalizeLoadedState() {
     }
   });
 
-  // Ensure all 27 official INITIAL_MEMBERS are registered in state.members
+  // Garantir que INITIAL_MEMBERS não recrie cadastros duplicados (compara ID, nome sem acento ou últimos 8 dígitos do telefone)
+  const normKey = (s) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/\s+/g, ' ').trim().toLowerCase();
+  const phoneKey = (p) => {
+    const d = String(p || '').replace(/\D/g, '');
+    return d.length >= 8 ? d.slice(-8) : '';
+  };
+
   let addedNewInitialMembers = false;
   (window.INITIAL_MEMBERS || []).forEach(initMem => {
-    const existing = state.members.find(
-      m => m.id === initMem.id || (m.name && m.name.toLowerCase().trim() === initMem.name.toLowerCase().trim())
+    const initNormName = normKey(initMem.name);
+    const initPhone = phoneKey(initMem.phone);
+    const existing = state.members.find(m =>
+      m.id === initMem.id ||
+      (initNormName && normKey(m.name) === initNormName) ||
+      (initPhone && phoneKey(m.phone) === initPhone)
     );
     if (!existing) {
       state.members.push(JSON.parse(JSON.stringify(initMem)));
