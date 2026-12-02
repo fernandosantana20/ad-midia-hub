@@ -1357,9 +1357,34 @@ function logoutGmail() {
 // UTILITÁRIOS
 // ============================================================================
 
+function inferRoleIcon(role) {
+  const txt = `${role?.name || ''} ${role?.shortName || ''} ${role?.category || ''}`.toLowerCase();
+  if (txt.includes('diretor') || txt.includes('direção') || txt.includes('coordena')) return 'crown';
+  if (txt.includes('corte') || txt.includes('switcher') || txt.includes('atem')) return 'sliders-horizontal';
+  if (txt.includes('telão') || txt.includes('telao') || txt.includes('proje')) return 'monitor-play';
+  if (txt.includes('story')) return 'smartphone';
+  if (txt.includes('feed') || txt.includes('reels') || txt.includes('editor')) return 'film';
+  if (txt.includes('videomaker')) return 'clapperboard';
+  if (txt.includes('câm') || txt.includes('cam') || txt.includes('cinegraf')) return 'video';
+  if (txt.includes('fot') || txt.includes('foto')) return 'camera';
+  if (txt.includes('social')) return 'share-2';
+  if (txt.includes('design') || txt.includes('arte')) return 'palette';
+  if (txt.includes('apoio') || txt.includes('intercom')) return 'headphones';
+  if (txt.includes('operacional') || txt.includes('técnic') || txt.includes('tecnic')) return 'wrench';
+  if (txt.includes('áudio') || txt.includes('audio') || txt.includes('som')) return 'mic';
+  if (txt.includes('ilumina') || txt.includes('luz') || txt.includes('dmx')) return 'lightbulb';
+  if (txt.includes('live') || txt.includes('transmiss')) return 'radio';
+  return 'sparkles';
+}
+
 function getRoleById(roleId) {
   const found = state.roles.find(r => r.id === roleId);
-  if (found) return found;
+  if (found) {
+    if (!found.icon || !String(found.icon).trim()) {
+      found.icon = inferRoleIcon(found);
+    }
+    return found;
+  }
 
   const extraTitles = {
     extra_apoio: { name: 'Apoio Geral de Mídia', shortName: 'Apoio Mídia', icon: 'user-check', badgeClass: 'bg-teal-500/20 text-teal-300 border-teal-500/40' },
@@ -6660,7 +6685,12 @@ function openRoleModal(roleId = null) {
   document.getElementById('role-shortname').value = role ? role.shortName : '';
   document.getElementById('role-category').value = role ? role.category : 'Digital & Pós-Produção';
   document.getElementById('role-station').value = role ? role.station : '';
-  document.getElementById('role-icon').value = role ? role.icon : 'palette';
+  const iconSelect = document.getElementById('role-icon');
+  const resolvedIcon = role ? (role.icon || inferRoleIcon(role)) : 'sparkles';
+  iconSelect.value = resolvedIcon;
+  if (iconSelect.value !== resolvedIcon) {
+    iconSelect.value = 'sparkles';
+  }
   document.getElementById('role-color').value = role ? (role.color || 'cyan') : 'fuchsia';
   document.getElementById('role-desc').value = role ? role.description : '';
 
@@ -9468,7 +9498,7 @@ function renderRolesTab() {
                       class="px-3.5 py-3 flex items-center justify-between gap-2.5 cursor-pointer select-none">
                       <div class="flex items-center gap-3 min-w-0 flex-1">
                         <div class="w-9 h-9 rounded-xl flex items-center justify-center border shrink-0 ${role.badgeClass}">
-                          <i data-lucide="${role.icon}" class="w-4 h-4"></i>
+                          <i data-lucide="${role.icon || inferRoleIcon(role)}" class="w-4 h-4"></i>
                         </div>
                         <div class="min-w-0 flex-1">
                           <h3 class="font-display font-bold text-xs sm:text-sm text-white uppercase tracking-tight truncate">${escapeHTML(role.name)}</h3>

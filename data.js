@@ -138,35 +138,35 @@ window.MEDIA_ROLES = [
   {
     "id": "role_1794889321063",
     "name": "II Storymaker",
-    "shortName": "Storymaker",
+    "shortName": "Storymaker II",
     "category": "Digital & Pós-Produção",
-    "icon": "palette",
-    "color": "fuchsia",
-    "badgeClass": "bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30",
+    "icon": "smartphone",
+    "color": "rose",
+    "badgeClass": "bg-rose-500/15 text-rose-300 border-rose-500/30",
     "station": "Templo Sede",
-    "description": "Função operacional da equipe de mídia."
+    "description": "Cobertura complementar de Stories em tempo real durante o culto."
   },
   {
     "id": "role_1794889534862",
     "name": "Apoio Operacional",
     "shortName": "Apoio",
     "category": "Digital & Pós-Produção",
-    "icon": "palette",
-    "color": "fuchsia",
-    "badgeClass": "bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30",
+    "icon": "headphones",
+    "color": "emerald",
+    "badgeClass": "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
     "station": "Templo Central",
-    "description": "Função operacional da equipe de mídia."
+    "description": "Apoio operacional e logístico à equipe de mídia durante o culto."
   },
   {
     "id": "role_1794889598753",
     "name": "Operacional",
     "shortName": "Apoio Operacional",
     "category": "Digital & Pós-Produção",
-    "icon": "palette",
-    "color": "fuchsia",
-    "badgeClass": "bg-fuchsia-500/15 text-fuchsia-300 border-fuchsia-500/30",
+    "icon": "wrench",
+    "color": "amber",
+    "badgeClass": "bg-amber-500/15 text-amber-300 border-amber-500/30",
     "station": "Templo Sede",
-    "description": "Função operacional da equipe de mídia."
+    "description": "Suporte técnico, cabos, baterias e equipamentos da equipe de mídia."
   }
 ];
 
