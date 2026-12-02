@@ -114,6 +114,7 @@ const state = {
   contentSearch: '',
   contentStatusFilter: 'all',
   selectedLogisticsEventId: 'evt_abertura',
+  mobileSidebarOpen: false,
   contentStudio: null,
   cloudVersion: 0,
   cloudAuditLog: [],
@@ -13438,6 +13439,305 @@ function renderContentAndStoryboardTab() {
 // RENDERIZAÇÃO PRINCIPAL
 // ============================================================================
 
+function toggleMobileSidebar(forceState = null) {
+  state.mobileSidebarOpen = forceState === null ? !state.mobileSidebarOpen : Boolean(forceState);
+  renderApp();
+}
+
+function selectSidebarTab(tabId) {
+  state.mobileSidebarOpen = false;
+  setActiveTab(tabId);
+}
+
+function renderSkalaSidebarContent() {
+  const loggedUser = getLoggedInUser();
+  const effectiveUser = getEffectiveUser();
+  const activeMember = getMemberById(state.activeMemberId) || loggedUser || state.members[0];
+  const canManage = isPrivilegedUser(loggedUser) || isPrivilegedUser(effectiveUser);
+  const isDirector = canManage && (state.mode === 'director' || effectiveUser?.roleType === 'leader');
+  const isDev = isDeveloperUser(loggedUser);
+  const cfg = getSystemConfig();
+
+  const totalMembers = state.members.length;
+  const totalSchedules = state.schedules.length;
+  const todayIso = getTodayIsoLocal();
+  const todayPresentCount = state.members.filter(m =>
+    (m.attendanceLogs || []).some(log => (log.date || '').startsWith(todayIso))
+  ).length;
+  const swapAlerts = state.schedules.reduce((acc, s) => acc + (s.assignments || []).filter(a => a.status === 'swap_requested').length, 0);
+
+  const brandLogoHtml = cfg.logoDataUrl
+    ? `<img src="${escapeHTML(cfg.logoDataUrl)}" alt="${escapeHTML(cfg.appName)}" class="w-full h-full object-contain rounded-lg p-0.5" />`
+    : `<i data-lucide="flame" class="w-5 h-5 text-emerald-400"></i>`;
+
+  const navItem = (id, label, icon, opts = {}) => {
+    const active = state.activeTab === id;
+    return `
+      <button
+        type="button"
+        onclick="selectSidebarTab('${id}')"
+        class="no-btn-scale w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-semibold transition ${
+          active
+            ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35 shadow-sm'
+            : 'text-slate-400 hover:text-white hover:bg-slate-800/60 border border-transparent'
+        }">
+        <span class="flex items-center gap-2.5 min-w-0">
+          <i data-lucide="${icon}" class="w-4 h-4 shrink-0 ${active ? 'text-emerald-400' : (opts.iconColor || 'text-slate-500')}"></i>
+          <span class="truncate">${label}</span>
+        </span>
+        ${opts.livePill ? `
+          <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase tracking-wider bg-emerald-500/20 text-emerald-300 border border-emerald-500/40 shrink-0">AO VIVO</span>
+        ` : typeof opts.count === 'number' ? `
+          <span class="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800/90 text-slate-300 min-w-[22px] text-center shrink-0">${opts.count}</span>
+        ` : opts.badgeText ? `
+          <span class="px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/35 shrink-0">${opts.badgeText}</span>
+        ` : ''}
+      </button>
+    `;
+  };
+
+  const cloudStatusPill = state.cloudSyncStatus === 'synced'
+    ? `<button type="button" onclick="syncFromCloud(false)" class="no-btn-scale w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-300 text-[10px] font-extrabold uppercase tracking-wider transition"><span class="w-2 h-2 rounded-full bg-emerald-400 shrink-0"></span><span class="truncate">Dados Atualizados</span></button>`
+    : state.cloudSyncStatus === 'syncing'
+    ? `<div class="w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-cyan-500/10 border border-cyan-500/30 text-cyan-300 text-[10px] font-extrabold uppercase tracking-wider animate-pulse"><span class="w-2 h-2 rounded-full bg-cyan-400 shrink-0"></span><span class="truncate">Sincronizando...</span></div>`
+    : `<button type="button" onclick="syncFromCloud(false)" class="no-btn-scale w-full flex items-center gap-2 px-3 py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/30 text-amber-300 text-[10px] font-extrabold uppercase tracking-wider transition"><span class="w-2 h-2 rounded-full bg-amber-400 shrink-0"></span><span class="truncate">Sincronizar Nuvem</span></button>`;
+
+  return `
+    <div class="flex flex-col h-full">
+      <!-- Topo: Logo + Nome -->
+      <div class="px-4 pt-4 pb-3 flex items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5 min-w-0">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-500/20 to-indigo-500/20 border border-emerald-500/35 flex items-center justify-center shrink-0">
+            ${brandLogoHtml}
+          </div>
+          <div class="min-w-0">
+            <div class="font-display font-extrabold text-sm text-white tracking-tight truncate">${escapeHTML(cfg.appName || 'AD MÍDIA HUB')}</div>
+            <div class="text-[9px] font-bold uppercase tracking-widest text-slate-500 truncate">Painel de Gestão</div>
+          </div>
+        </div>
+        <button type="button" onclick="toggleMobileSidebar(false)" class="md:hidden p-1.5 rounded-lg bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Card da Igreja / Modo (Estilo SkalaCrew) -->
+      <div class="px-3 pb-3">
+        <div class="rounded-2xl p-3 bg-slate-900/90 border border-slate-800/90 space-y-2">
+          <div class="flex items-center justify-between gap-1 text-[9px] font-bold uppercase tracking-wider">
+            <span class="text-slate-500">Ministério</span>
+            <span class="text-emerald-400">AD Mídia Pro</span>
+          </div>
+          <div class="text-xs font-extrabold text-white leading-tight truncate">${escapeHTML(cfg.churchName || 'Assembleia de Deus')}</div>
+          ${canManage ? `
+            <div class="grid grid-cols-2 gap-1 p-0.5 rounded-xl bg-slate-950/90 border border-slate-800">
+              <button
+                type="button"
+                onclick="setMode('director')"
+                class="no-btn-scale py-1 rounded-lg text-[10px] font-bold transition ${
+                  isDirector ? 'bg-emerald-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }">
+                Liderança${swapAlerts > 0 ? ` (${swapAlerts})` : ''}
+              </button>
+              <button
+                type="button"
+                onclick="setMode('team')"
+                class="no-btn-scale py-1 rounded-lg text-[10px] font-bold transition ${
+                  !isDirector ? 'bg-slate-800 text-white' : 'text-slate-400 hover:text-white'
+                }">
+                Equipe
+              </button>
+            </div>
+          ` : `
+            <div class="text-[10px] text-cyan-400 font-semibold flex items-center gap-1">
+              <i data-lucide="lock" class="w-3 h-3"></i>
+              <span>Acesso Individual</span>
+            </div>
+          `}
+        </div>
+      </div>
+
+      <!-- Navegação Categorizada (Rolável) -->
+      <div class="flex-1 overflow-y-auto px-3 space-y-4 pb-4">
+        <div class="space-y-1">
+          <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Dia a Dia</div>
+          ${navItem('dashboard', 'Visão Geral', 'layout-dashboard', { livePill: true })}
+          ${navItem('ranking', 'Destaques & Equipe', 'trophy', { iconColor: 'text-amber-400' })}
+          ${navItem('schedules', 'Escalas & Cultos', 'calendar-check-2', { count: totalSchedules })}
+          ${navItem('attendance', 'Presenças (quem chegou)', 'map-pin', { count: todayPresentCount, iconColor: 'text-emerald-400' })}
+          ${navItem('content_studio', 'Conteúdo & Storyboard', 'clapperboard', { iconColor: 'text-purple-400' })}
+        </div>
+
+        <div class="space-y-1">
+          <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Cadastros</div>
+          ${canManage ? navItem('members', 'Voluntários', 'users', { count: totalMembers }) : ''}
+          ${navItem('roles', 'Funções & Estações', 'layers', { count: state.roles.length })}
+          ${navItem('my_area', 'Meu Perfil & Credencial', 'smartphone')}
+        </div>
+
+        ${canManage || isDev ? `
+          <div class="space-y-1">
+            <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Gestão &amp; Resultados</div>
+            ${canManage ? navItem('reports', 'Relatórios & Cantina', 'file-spreadsheet', { iconColor: 'text-amber-400' }) : ''}
+            ${isDev ? navItem('system_settings', 'Config. Sistema', 'settings', { badgeText: 'DEV', iconColor: 'text-amber-400' }) : ''}
+          </div>
+        ` : ''}
+      </div>
+
+      <!-- Rodapé Fixo: Status Nuvem + Usuário Logado -->
+      <div class="p-3 border-t border-slate-800/80 space-y-2.5 bg-slate-950/60">
+        ${cloudStatusPill}
+
+        <div class="flex items-center gap-2 p-2 rounded-xl bg-slate-900/90 border border-slate-800">
+          <div class="shrink-0 cursor-pointer" onclick="openMemberModal('${activeMember?.id || 'm1'}')" title="Editar Meu Perfil">
+            ${renderMemberAvatar(activeMember, 'w-8 h-8 rounded-full text-[11px]', false)}
+          </div>
+          <div class="min-w-0 flex-1">
+            ${canManage ? `
+              <select
+                onchange="setActiveMember(this.value)"
+                class="bg-transparent text-xs font-bold text-white focus:outline-none cursor-pointer w-full truncate">
+                ${state.members.map(m => `
+                  <option value="${m.id}" class="bg-slate-900 text-slate-100" ${m.id === state.activeMemberId ? 'selected' : ''}>
+                    ${escapeHTML(m.name)}
+                  </option>
+                `).join('')}
+              </select>
+            ` : `
+              <div class="text-xs font-bold text-white truncate">${escapeHTML(activeMember?.name || 'Usuário')}</div>
+            `}
+            <div class="text-[10px] text-slate-400 truncate">${escapeHTML(activeMember?.email || '')}</div>
+          </div>
+          <button
+            type="button"
+            onclick="logoutGmail()"
+            title="Sair da conta"
+            class="no-btn-scale px-2 py-1.5 rounded-lg bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 border border-rose-500/30 text-[10px] font-bold flex items-center gap-1 transition shrink-0">
+            <i data-lucide="log-out" class="w-3 h-3"></i>
+            <span>Sair</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function renderSkalaTopBar() {
+  const loggedUser = getLoggedInUser();
+  const effectiveUser = getEffectiveUser();
+  const canManage = isPrivilegedUser(loggedUser) || isPrivilegedUser(effectiveUser);
+  const canMark = canMarkAttendanceUser(effectiveUser);
+  const isDirector = canManage && (state.mode === 'director' || effectiveUser?.roleType === 'leader');
+  const cfg = getSystemConfig();
+  const showInstallBtn = !isPwaInstalled();
+
+  const tabTitles = {
+    dashboard: 'Visão Geral / Panorama Consolidado',
+    ranking: 'Destaques & Ranking da Equipe',
+    schedules: 'Escalas & Histórico de Cultos',
+    attendance: 'Presenças & Check-in por QR Code',
+    content_studio: 'Conteúdo, Organograma & Storyboard',
+    members: 'Gerenciamento de Voluntários',
+    roles: 'Estações & Funções da Mídia',
+    my_area: 'Meu Perfil & Credencial Digital',
+    reports: 'Relatórios Oficiais & Lista da Cantina',
+    system_settings: 'Configurações do Sistema (Desenvolvedor)'
+  };
+  const pageTitle = tabTitles[state.activeTab] || 'Painel de Gestão';
+
+  return `
+    <header class="sticky top-0 z-30 border-b border-slate-800/80 bg-[#090f1d]/90 backdrop-blur-md">
+      <div class="px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
+        <!-- Esquerda: Menu Mobile + Título da Página -->
+        <div class="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            onclick="toggleMobileSidebar(true)"
+            aria-label="Abrir menu"
+            class="md:hidden no-btn-scale p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-200 hover:text-white shrink-0">
+            <i data-lucide="menu" class="w-5 h-5"></i>
+          </button>
+          <div class="min-w-0">
+            <div class="text-[10px] font-bold uppercase tracking-wider text-slate-400 truncate">
+              ${escapeHTML(cfg.appName || 'AD MÍDIA HUB')} • ${escapeHTML(cfg.churchName || 'Assembleia de Deus')}
+            </div>
+            <h2 class="text-sm sm:text-base font-display font-extrabold text-white truncate">${pageTitle}</h2>
+          </div>
+        </div>
+
+        <!-- Direita: Ações Rápidas (Estilo SkalaCrew) -->
+        <div class="flex items-center gap-2 flex-wrap justify-end">
+          <button
+            type="button"
+            onclick="openQuickSearchModal()"
+            title="Busca Rápida Global (Ctrl+K)"
+            class="no-btn-scale flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 text-xs transition">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-emerald-400"></i>
+            <span class="hidden lg:inline">Buscar...</span>
+            <kbd class="hidden xl:inline-block px-1.5 py-0.2 text-[10px] font-mono bg-slate-950 border border-slate-700 rounded text-slate-400">Ctrl K</kbd>
+          </button>
+
+          ${canMark ? `
+            <button
+              type="button"
+              onclick="openScanAttendanceModal()"
+              title="Escanear QR Code e marcar frequência"
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-500/35 text-xs font-bold transition">
+              <i data-lucide="scan-line" class="w-3.5 h-3.5"></i>
+              <span class="hidden sm:inline">Frequência QR</span>
+            </button>
+          ` : ''}
+
+          ${isDirector ? `
+            <button
+              type="button"
+              onclick="openNewScheduleModal()"
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 active:scale-95 text-slate-950 text-xs font-extrabold shadow-sm transition">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>Nova Escala</span>
+            </button>
+          ` : ''}
+
+          ${canManage ? `
+            <button
+              type="button"
+              onclick="exportBackupJSON()"
+              title="Exportar Backup JSON"
+              class="hidden xl:inline-flex no-btn-scale p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 transition">
+              <i data-lucide="download" class="w-4 h-4"></i>
+            </button>
+            <button
+              type="button"
+              onclick="triggerImportBackup()"
+              title="Importar Backup JSON"
+              class="hidden xl:inline-flex no-btn-scale p-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-300 border border-slate-800 transition">
+              <i data-lucide="upload" class="w-4 h-4"></i>
+            </button>
+          ` : ''}
+
+          ${showInstallBtn ? `
+            <button
+              type="button"
+              onclick="triggerInstallPwa()"
+              title="Instalar App"
+              class="hidden sm:inline-flex no-btn-scale items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold transition">
+              <i data-lucide="smartphone" class="w-3.5 h-3.5"></i>
+              <span class="hidden lg:inline">Instalar</span>
+            </button>
+          ` : ''}
+
+          <button
+            type="button"
+            onclick="toggleTheme()"
+            title="${state.theme === 'dark' ? 'Mudar para Modo Claro' : 'Mudar para Modo Escuro'}"
+            class="no-btn-scale p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-amber-400 transition">
+            <i data-lucide="${state.theme === 'dark' ? 'sun' : 'moon'}" class="w-4 h-4"></i>
+          </button>
+        </div>
+      </div>
+    </header>
+  `;
+}
+
 function renderApp() {
   const root = document.getElementById('app-root');
   if (!root) return;
@@ -13496,38 +13796,58 @@ function renderApp() {
   ];
 
   root.innerHTML = `
-    ${renderHeader()}
-    <main class="app-screen-container py-4 sm:py-6 pb-28 md:pb-16">
-      ${showMobileInstallBanner ? `
-        <div class="sm:hidden mb-4 p-3.5 rounded-2xl glass-panel border border-amber-500/35 flex items-center justify-between gap-3">
-          <div class="flex items-center gap-2.5 min-w-0">
-            <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
-              <i data-lucide="smartphone" class="w-4 h-4"></i>
-            </div>
-            <div class="min-w-0">
-              <div class="text-xs font-extrabold text-white truncate">Instalar ${escapeHTML(cfg.appName || 'AD MÍDIA HUB')}</div>
-              <div class="text-[11px] text-slate-400 truncate">Abra direto da tela inicial do celular</div>
-            </div>
-          </div>
-          <div class="flex items-center gap-1.5 shrink-0">
-            <button
-              type="button"
-              onclick="triggerInstallPwa()"
-              class="no-btn-scale px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-[11px] shadow-sm transition">
-              Instalar
-            </button>
-            <button
-              type="button"
-              onclick="dismissPwaBanner()"
-              aria-label="Fechar aviso"
-              class="no-btn-scale p-1.5 rounded-lg text-slate-400 hover:text-white">
-              <i data-lucide="x" class="w-4 h-4"></i>
-            </button>
-          </div>
+    <div class="min-h-screen flex bg-[var(--bg-deep)]">
+      <!-- Sidebar Fixa Desktop (Modelo SkalaCrew) -->
+      <aside class="hidden md:flex md:flex-col w-64 shrink-0 sticky top-0 h-screen bg-[#070b14] border-r border-slate-800/80 z-30">
+        ${renderSkalaSidebarContent()}
+      </aside>
+
+      <!-- Drawer Sidebar Mobile -->
+      ${state.mobileSidebarOpen ? `
+        <div onclick="if(event.target === this) toggleMobileSidebar(false)" class="md:hidden fixed inset-0 z-50 bg-black/75 backdrop-blur-sm flex">
+          <aside class="w-72 max-w-[85vw] h-full bg-[#070b14] border-r border-slate-800 shadow-2xl animate-view">
+            ${renderSkalaSidebarContent()}
+          </aside>
         </div>
       ` : ''}
-      ${mainContent}
-    </main>
+
+      <!-- Área Principal (Top Bar + Conteúdo) -->
+      <div class="flex-1 min-w-0 flex flex-col">
+        ${renderSkalaTopBar()}
+
+        <main class="flex-1 px-4 sm:px-6 py-4 sm:py-6 pb-28 md:pb-12 max-w-[1600px] w-full mx-auto">
+          ${showMobileInstallBanner ? `
+            <div class="sm:hidden mb-4 p-3.5 rounded-2xl glass-panel border border-amber-500/35 flex items-center justify-between gap-3">
+              <div class="flex items-center gap-2.5 min-w-0">
+                <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center text-amber-400 shrink-0">
+                  <i data-lucide="smartphone" class="w-4 h-4"></i>
+                </div>
+                <div class="min-w-0">
+                  <div class="text-xs font-extrabold text-white truncate">Instalar ${escapeHTML(cfg.appName || 'AD MÍDIA HUB')}</div>
+                  <div class="text-[11px] text-slate-400 truncate">Abra direto da tela inicial do celular</div>
+                </div>
+              </div>
+              <div class="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onclick="triggerInstallPwa()"
+                  class="no-btn-scale px-3 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-[11px] shadow-sm transition">
+                  Instalar
+                </button>
+                <button
+                  type="button"
+                  onclick="dismissPwaBanner()"
+                  aria-label="Fechar aviso"
+                  class="no-btn-scale p-1.5 rounded-lg text-slate-400 hover:text-white">
+                  <i data-lucide="x" class="w-4 h-4"></i>
+                </button>
+              </div>
+            </div>
+          ` : ''}
+          ${mainContent}
+        </main>
+      </div>
+    </div>
 
     ${canMark ? `
       <!-- Botão Flutuante Mobile: Marcar Frequência QR Code (acima da barra inferior) -->

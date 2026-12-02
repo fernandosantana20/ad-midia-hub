@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v70-conteudo-modelos-pdf-editaveis';
+const CACHE_NAME = 'ad-midia-hub-cache-v71-layout-sidebar-skalacrew';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
