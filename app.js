@@ -11,7 +11,8 @@ const STORAGE_KEYS = {
   AUTH_EMAIL: 'ad_midia_auth_email_v9_qr',
   XP_RESET_DONE: 'ad_midia_xp_reset_v9',
   THEME: 'ad_midia_theme',
-  SYSTEM_CONFIG: 'ad_midia_system_config_v1'
+  SYSTEM_CONFIG: 'ad_midia_system_config_v1',
+  CONTENT_MAP: 'ad_midia_content_map_v1'
 };
 
 const DEFAULT_SYSTEM_CONFIG = {
@@ -98,10 +99,18 @@ const state = {
   dashboardRoleFilter: 'all',
   dashboardSort: 'name_asc', // 'name_asc' | 'name_desc' | 'rating_desc' | 'xp_desc'
   dashboardExpandedIds: {},
+  scheduleListFilter: 'active', // 'active' | 'history'
+  memberQuickFilter: 'all', // 'all' | 'can_mark' | 'evaluated' | 'with_photo'
+  roleSearch: '',
+  roleCategoryFilter: 'all',
+  contentTab: 'map', // 'map' | 'storyboard'
+  contentSearch: '',
+  contentStatusFilter: 'all',
   cloudSyncStatus: 'syncing', // 'synced' | 'syncing' | 'local'
   roles: [],
   members: [],
   schedules: [],
+  contentMap: [],
   systemConfig: mergeSystemConfig(null),
   attendanceReportConfig: {
     scheduleId: 'all_members',
@@ -377,6 +386,7 @@ async function syncFromCloud(silent = false) {
         if (Array.isArray(cloudData.roles) && cloudData.roles.length > 0) state.roles = cloudData.roles;
         if (Array.isArray(cloudData.members) && cloudData.members.length > 0) state.members = cloudData.members;
         if (Array.isArray(cloudData.schedules)) state.schedules = cloudData.schedules;
+        if (Array.isArray(cloudData.contentMap)) state.contentMap = cloudData.contentMap;
         if (cloudData.systemConfig && typeof cloudData.systemConfig === 'object') {
           state.systemConfig = mergeSystemConfig(cloudData.systemConfig);
           applySystemConfig();
@@ -414,6 +424,7 @@ async function pushToCloud() {
     roles: state.roles,
     members: state.members,
     schedules: state.schedules,
+    contentMap: Array.isArray(state.contentMap) ? state.contentMap : [],
     systemConfig: getSystemConfig(),
     updatedAt: nowIso,
     updatedBy: logged?.email || 'system'
@@ -473,7 +484,8 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
           'modal-image-cropper',
           'modal-adjust-schedule',
           'modal-install-pwa',
-          'modal-dashboard-popup'
+          'modal-dashboard-popup',
+          'modal-content-item'
         ];
         modalIds.forEach(id => {
           const el = document.getElementById(id);
@@ -841,11 +853,13 @@ function loadData() {
     const savedRoles = localStorage.getItem(STORAGE_KEYS.ROLES);
     const savedMembers = localStorage.getItem(STORAGE_KEYS.MEMBERS);
     const savedSchedules = localStorage.getItem(STORAGE_KEYS.SCHEDULES);
+    const savedContentMap = localStorage.getItem(STORAGE_KEYS.CONTENT_MAP);
     const savedSystemConfig = localStorage.getItem(STORAGE_KEYS.SYSTEM_CONFIG);
 
     state.roles = savedRoles ? JSON.parse(savedRoles) : [...window.MEDIA_ROLES];
     state.members = savedMembers ? JSON.parse(savedMembers) : [...window.INITIAL_MEMBERS];
     state.schedules = savedSchedules ? JSON.parse(savedSchedules) : [...window.INITIAL_SCHEDULES];
+    state.contentMap = savedContentMap ? JSON.parse(savedContentMap) : [];
     state.systemConfig = savedSystemConfig ? mergeSystemConfig(JSON.parse(savedSystemConfig)) : mergeSystemConfig(null);
 
     if (!localStorage.getItem(STORAGE_KEYS.THEME) && state.systemConfig.defaultTheme) {
@@ -868,6 +882,7 @@ function saveLocalCacheOnly() {
   localStorage.setItem(STORAGE_KEYS.ROLES, JSON.stringify(state.roles));
   localStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(state.members));
   localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(state.schedules));
+  localStorage.setItem(STORAGE_KEYS.CONTENT_MAP, JSON.stringify(Array.isArray(state.contentMap) ? state.contentMap : []));
   localStorage.setItem(STORAGE_KEYS.SYSTEM_CONFIG, JSON.stringify(getSystemConfig()));
   localStorage.setItem(STORAGE_KEYS.MODE, state.mode);
   localStorage.setItem(STORAGE_KEYS.ACTIVE_MEMBER, state.activeMemberId);
@@ -6508,15 +6523,52 @@ function handleSaveSchedule(e) {
   showToast(`Escala "${title}" criada com sucesso!`, 'emerald');
 }
 
+function getTodayIsoLocal() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function isScheduleInHistory(sched) {
+  if (!sched) return false;
+  if (sched.archived === true) return true;
+  if (sched.date && String(sched.date) < getTodayIsoLocal()) return true;
+  return false;
+}
+
+function setScheduleListFilter(filterMode) {
+  state.scheduleListFilter = filterMode === 'history' ? 'history' : 'active';
+  const filtered = state.schedules.filter(s =>
+    state.scheduleListFilter === 'history' ? isScheduleInHistory(s) : !isScheduleInHistory(s)
+  );
+  if (filtered.length > 0 && !filtered.some(s => s.id === state.selectedScheduleId)) {
+    state.selectedScheduleId = filtered[0].id;
+  }
+  renderApp();
+}
+
+function toggleArchiveSchedule(scheduleId) {
+  const sched = state.schedules.find(s => s.id === scheduleId);
+  if (!sched) return;
+  sched.archived = !Boolean(sched.archived);
+  saveData();
+  renderApp();
+  showToast(
+    sched.archived
+      ? `📦 Escala "${sched.title}" movida para o Histórico (salva na nuvem)!`
+      : `↩ Escala "${sched.title}" restaurada para Escalas Ativas!`,
+    sched.archived ? 'amber' : 'emerald'
+  );
+}
+
 function deleteSchedule(scheduleId) {
   const sched = state.schedules.find(s => s.id === scheduleId);
   if (!sched) return;
-  if (!confirm(`Deseja excluir a escala "${sched.title}"?`)) return;
+  if (!confirm(`Deseja EXCLUIR DEFINITIVAMENTE a escala "${sched.title}"?\n(Dica: clique em Cancelar e use "Arquivar" se quiser guardar no Histórico)`)) return;
   state.schedules = state.schedules.filter(s => s.id !== scheduleId);
   state.selectedScheduleId = state.schedules[0]?.id || null;
   saveData();
   renderApp();
-  showToast('Escala removida.', 'rose');
+  showToast('Escala excluída definitivamente.', 'rose');
 }
 
 function openMemberModal(memberId = null) {
@@ -7162,6 +7214,17 @@ function renderHeader() {
             </button>
 
             <button
+              onclick="setActiveTab('content_studio')"
+              class="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition shrink-0 ${
+                state.activeTab === 'content_studio'
+                  ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30 shadow-sm'
+                  : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
+              }">
+              <i data-lucide="clapperboard" class="w-4 h-4"></i>
+              <span>Conteúdo & Storyboard</span>
+            </button>
+
+            <button
               onclick="setActiveTab('attendance')"
               class="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition shrink-0 ${
                 state.activeTab === 'attendance'
@@ -7778,77 +7841,113 @@ function renderSchedulesTab() {
       <!-- Main Grid: Sidebar of Services + Active Service Board -->
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
         
-        <!-- Left Column: Cultos & Eventos Agenda -->
+        <!-- Left Column: Cultos & Eventos Agenda (Ativas & Histórico) -->
         <div class="lg:col-span-3 space-y-3">
-          <div class="flex items-center justify-between px-1">
-            <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Agenda de Cultos & Eventos</h2>
-            <span class="text-xs text-cyan-400 font-medium">${state.schedules.length} programados</span>
-          </div>
+          ${(() => {
+            const activeList = state.schedules.filter(s => !isScheduleInHistory(s));
+            const historyList = state.schedules.filter(s => isScheduleInHistory(s)).sort((a, b) => (b.date + b.startTime).localeCompare(a.date + a.startTime));
+            const listMode = state.scheduleListFilter || 'active';
+            const visibleSchedules = listMode === 'history' ? historyList : activeList;
+            return `
+              <div class="flex items-center justify-between px-1">
+                <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Agenda & Histórico</h2>
+                <span class="text-xs text-cyan-400 font-medium">${state.schedules.length} total</span>
+              </div>
 
-          <div class="space-y-3">
-            ${state.schedules.map(sched => {
-              const d = formatDateBR(sched.date);
-              const isSelected = selected && sched.id === selected.id;
-              const confirmed = sched.assignments.filter(a => a.status === 'confirmed').length;
-              const swaps = sched.assignments.filter(a => a.status === 'swap_requested').length;
-              const myAssignment = sched.assignments.find(a => a.memberId === state.activeMemberId);
-
-              return `
-                <div
-                  onclick="selectSchedule('${sched.id}')"
-                  class="glass-panel-interactive rounded-2xl p-4 cursor-pointer relative overflow-hidden ${
-                    isSelected
-                      ? 'border-cyan-400/70 bg-slate-900/90 ring-1 ring-cyan-400/40'
-                      : 'border-slate-800/80'
+              <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-900/90 border border-slate-800">
+                <button
+                  type="button"
+                  onclick="setScheduleListFilter('active')"
+                  class="no-btn-scale py-1.5 px-2 rounded-lg text-[11px] font-bold transition ${
+                    listMode === 'active'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
                   }">
-                  <div class="flex items-start gap-3.5">
-                    <!-- Date Badge -->
-                    <div class="w-14 h-16 rounded-2xl flex flex-col items-center justify-center shrink-0 border ${
-                      isSelected
-                        ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                        : 'bg-slate-900/80 border-slate-800 text-slate-300'
-                    }">
-                      <span class="text-[10px] font-bold uppercase tracking-wider">${d.month}</span>
-                      <span class="text-xl font-display font-extrabold leading-none my-0.5 text-white">${d.day}</span>
-                      <span class="text-[10px] text-slate-400">${d.weekday.split('-')[0]}</span>
-                    </div>
+                  Ativas (${activeList.length})
+                </button>
+                <button
+                  type="button"
+                  onclick="setScheduleListFilter('history')"
+                  class="no-btn-scale py-1.5 px-2 rounded-lg text-[11px] font-bold transition ${
+                    listMode === 'history'
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'text-slate-400 hover:text-white'
+                  }">
+                  Histórico (${historyList.length})
+                </button>
+              </div>
 
-                    <div class="flex-1 min-w-0">
-                      <div class="flex items-center justify-between gap-2">
-                        <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-800 text-cyan-300 border border-slate-700">
-                          ${sched.category}
-                        </span>
-                        <span class="text-xs font-semibold text-amber-300 flex items-center gap-1">
-                          <i data-lucide="clock" class="w-3 h-3"></i>
-                          ${sched.startTime}
-                        </span>
-                      </div>
+              <div class="space-y-3">
+                ${visibleSchedules.length > 0 ? visibleSchedules.map(sched => {
+                  const d = formatDateBR(sched.date);
+                  const isSelected = selected && sched.id === selected.id;
+                  const confirmed = sched.assignments.filter(a => a.status === 'confirmed').length;
+                  const swaps = sched.assignments.filter(a => a.status === 'swap_requested').length;
+                  const myAssignment = sched.assignments.find(a => a.memberId === state.activeMemberId);
 
-                      <h3 class="font-display font-bold text-base text-white mt-1.5 truncate">${sched.title}</h3>
-                      
-                      <div class="flex flex-wrap items-center gap-2 mt-2.5 text-[11px] text-slate-400">
-                        <span class="inline-flex items-center gap-1 text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                          <i data-lucide="users" class="w-3 h-3"></i>
-                          ${sched.assignments.length}/${getScheduleTargetPositions(sched)} escalados (${confirmed} OK)
-                        </span>
-                        ${swaps > 0 ? `
-                          <span class="inline-flex items-center gap-1 text-rose-300 bg-rose-500/15 px-2 py-0.5 rounded-md border border-rose-500/30">
-                            <i data-lucide="alert-triangle" class="w-3 h-3"></i>
-                            ${swaps} troca
-                          </span>
-                        ` : ''}
-                        ${myAssignment ? `
-                          <span class="inline-flex items-center gap-1 text-cyan-300 bg-cyan-500/15 px-2 py-0.5 rounded-md border border-cyan-500/30 font-semibold">
-                            Você: ${getRoleById(myAssignment.roleId).shortName}
-                          </span>
-                        ` : ''}
+                  return `
+                    <div
+                      onclick="selectSchedule('${sched.id}')"
+                      class="glass-panel-interactive rounded-2xl p-4 cursor-pointer relative overflow-hidden ${
+                        isSelected
+                          ? 'border-cyan-400/70 bg-slate-900/90 ring-1 ring-cyan-400/40'
+                          : 'border-slate-800/80'
+                      }">
+                      <div class="flex items-start gap-3.5">
+                        <!-- Date Badge -->
+                        <div class="w-14 h-16 rounded-2xl flex flex-col items-center justify-center shrink-0 border ${
+                          isSelected
+                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                            : 'bg-slate-900/80 border-slate-800 text-slate-300'
+                        }">
+                          <span class="text-[10px] font-bold uppercase tracking-wider">${d.month}</span>
+                          <span class="text-xl font-display font-extrabold leading-none my-0.5 text-white">${d.day}</span>
+                          <span class="text-[10px] text-slate-400">${d.weekday.split('-')[0]}</span>
+                        </div>
+
+                        <div class="flex-1 min-w-0">
+                          <div class="flex items-center justify-between gap-2">
+                            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-800 text-cyan-300 border border-slate-700 truncate">
+                              ${sched.category}
+                            </span>
+                            <span class="text-xs font-semibold text-amber-300 flex items-center gap-1 shrink-0">
+                              <i data-lucide="clock" class="w-3 h-3"></i>
+                              ${sched.startTime}
+                            </span>
+                          </div>
+
+                          <h3 class="font-display font-bold text-sm sm:text-base text-white mt-1.5 truncate">${sched.title}</h3>
+                          
+                          <div class="flex flex-wrap items-center gap-1.5 mt-2 text-[11px] text-slate-400">
+                            <span class="inline-flex items-center gap-1 text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
+                              <i data-lucide="users" class="w-3 h-3"></i>
+                              ${sched.assignments.length}/${getScheduleTargetPositions(sched)} (${confirmed} OK)
+                            </span>
+                            ${swaps > 0 ? `
+                              <span class="inline-flex items-center gap-1 text-rose-300 bg-rose-500/15 px-2 py-0.5 rounded-md border border-rose-500/30">
+                                <i data-lucide="alert-triangle" class="w-3 h-3"></i>
+                                ${swaps} troca
+                              </span>
+                            ` : ''}
+                            ${myAssignment ? `
+                              <span class="inline-flex items-center gap-1 text-cyan-300 bg-cyan-500/15 px-2 py-0.5 rounded-md border border-cyan-500/30 font-semibold">
+                                Você: ${getRoleById(myAssignment.roleId).shortName}
+                              </span>
+                            ` : ''}
+                          </div>
+                        </div>
                       </div>
                     </div>
+                  `;
+                }).join('') : `
+                  <div class="rounded-2xl p-5 bg-slate-900/60 border border-slate-800 text-center space-y-1">
+                    <div class="text-xs font-bold text-slate-300">${listMode === 'history' ? 'Nenhuma escala no histórico ainda' : 'Nenhuma escala ativa'}</div>
+                    <p class="text-[11px] text-slate-400">${listMode === 'history' ? 'Cultos passados ou arquivados aparecerão aqui automaticamente.' : 'Crie uma nova escala ou confira o Histórico.'}</p>
                   </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
+                `}
+              </div>
+            `;
+          })()}
         </div>
 
         <!-- Right Column: Detailed Role Matrix for Selected Culto -->
@@ -7935,9 +8034,16 @@ function renderSelectedScheduleDetail(sched, isDirector, totalPositions, filledP
 
           ${isDirector ? `
             <button
+              onclick="toggleArchiveSchedule('${sched.id}')"
+              class="flex items-center gap-1 px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition"
+              title="${sched.archived ? 'Restaurar para Escalas Ativas' : 'Arquivar no Histórico de Escalas'}">
+              <i data-lucide="${sched.archived ? 'archive-restore' : 'archive'}" class="w-3.5 h-3.5 text-amber-400"></i>
+              <span>${sched.archived ? 'Restaurar' : 'Arquivar'}</span>
+            </button>
+            <button
               onclick="deleteSchedule('${sched.id}')"
               class="p-2 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/20 transition"
-              title="Excluir Escala">
+              title="Excluir Escala Definitivamente">
               <i data-lucide="trash-2" class="w-4 h-4"></i>
             </button>
           ` : ''}
@@ -8661,9 +8767,20 @@ function renderMembersTab() {
     return renderMyAreaTab();
   }
   const isDirector = (state.mode === 'director' && isPrivilegedUser(loggedUser)) || canManage;
+  const cfg = getSystemConfig();
+
+  const totalMembersCount = state.members.length;
+  const canMarkCount = state.members.filter(m => m.canMarkAttendance || m.roleType === 'developer' || m.roleType === 'director' || m.roleType === 'leader').length;
+  const evaluatedByRoleCount = state.members.filter(m => getMemberRolePerformance(m).bestRole !== null).length;
+  const withPhotoCount = state.members.filter(m => Boolean(m.photoUrl)).length;
+  const quickFilter = state.memberQuickFilter || 'all';
 
   const memQuery = (state.memberSearch || '').toLowerCase().trim();
   const filteredMembers = state.members.filter(m => {
+    if (quickFilter === 'can_mark' && !(m.canMarkAttendance || m.roleType === 'developer' || m.roleType === 'director' || m.roleType === 'leader')) return false;
+    if (quickFilter === 'evaluated' && !getMemberRolePerformance(m).bestRole) return false;
+    if (quickFilter === 'with_photo' && !m.photoUrl) return false;
+
     const matchesSearch = !memQuery ||
       (m.name || '').toLowerCase().includes(memQuery) ||
       (m.nickname || '').toLowerCase().includes(memQuery) ||
@@ -8682,95 +8799,141 @@ function renderMembersTab() {
   );
 
   return `
-    <div class="space-y-6 animate-view">
-      <!-- Search & Filter Bar -->
-      <div class="glass-panel rounded-3xl p-5 border border-slate-800/90 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h1 class="text-2xl font-display font-extrabold text-white">Equipe de Mídia (${state.members.length} Integrantes)</h1>
-          <p class="text-xs text-slate-400 mt-0.5">
-            Diretório completo de videomakers, cinegrafistas, mesa de corte, telão, fotógrafos, storymakers e editores.
-          </p>
+    <div class="space-y-5 animate-view">
+      <!-- Breadcrumb + Título + Ações (Modelo MIEADI) -->
+      <div class="space-y-2">
+        <div class="text-[11px] text-slate-500 flex items-center gap-1.5">
+          <span>${escapeHTML(cfg.appName || 'AD MÍDIA HUB')}</span>
+          <span>›</span>
+          <span class="text-slate-300 font-semibold">Voluntários</span>
         </div>
 
-        <div class="flex flex-wrap items-center gap-2.5">
-          <!-- Campo e Botão de Pesquisa de Voluntário -->
-          <div class="flex items-center gap-1.5">
-            <div class="relative">
-              <i data-lucide="search" class="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="users" class="w-6 h-6 text-slate-300"></i>
+              <span>Gerenciamento de Voluntários</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Gerencie equipe, permissões, avaliações gerais e por função • ${totalMembersCount} voluntários cadastrados
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onclick="copyAllMembersAccessForGroup()"
+              title="Copiar lista com link, login e senha de todos os voluntários para o grupo do WhatsApp"
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-xs transition">
+              <i data-lucide="share-2" class="w-3.5 h-3.5 text-emerald-400"></i>
+              <span>Copiar Acessos</span>
+            </button>
+            <button
+              type="button"
+              onclick="openMemberModal()"
+              class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>Novo Voluntário</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 5 KPI Cards Horizontais (Modelo MIEADI) -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        ${[
+          { k: 'all', label: 'Total Voluntários', val: totalMembersCount, icon: 'users', tone: 'bg-blue-500/15 border-blue-500/25 text-blue-400' },
+          { k: 'can_mark', label: 'Marcam Frequência', val: canMarkCount, icon: 'shield-check', tone: 'bg-emerald-500/15 border-emerald-500/25 text-emerald-400' },
+          { k: 'evaluated', label: 'Aval. por Função', val: evaluatedByRoleCount, icon: 'award', tone: 'bg-amber-500/15 border-amber-500/25 text-amber-400' },
+          { k: 'with_photo', label: 'Com Foto Perfil', val: withPhotoCount, icon: 'camera', tone: 'bg-indigo-500/15 border-indigo-500/25 text-indigo-400' },
+          { k: 'filtered_info', label: 'Na Tela Agora', val: sortedMembers.length, icon: 'filter', tone: 'bg-teal-500/15 border-teal-500/25 text-teal-400', readonly: true }
+        ].map(kpi => `
+          <button
+            type="button"
+            onclick="${kpi.readonly ? '' : `state.memberQuickFilter = '${kpi.k}'; renderApp();`}"
+            class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
+              !kpi.readonly && quickFilter === kpi.k
+                ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+                : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+            }">
+            <div class="min-w-0">
+              <span class="block text-[11px] font-medium text-slate-400 truncate">${kpi.label}</span>
+              <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${kpi.val}</span>
+            </div>
+            <span class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${kpi.tone}">
+              <i data-lucide="${kpi.icon}" class="w-4 h-4"></i>
+            </span>
+          </button>
+        `).join('')}
+      </div>
+
+      <!-- Barra Filtros e Busca (Modelo MIEADI) -->
+      <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-xs font-bold text-slate-200">
+            <i data-lucide="filter" class="w-3.5 h-3.5 text-slate-400"></i>
+            <span>Filtros e Busca</span>
+          </div>
+          ${(state.memberSearch || state.roleFilter !== 'all' || quickFilter !== 'all') ? `
+            <button
+              type="button"
+              onclick="state.memberSearch = ''; state.roleFilter = 'all'; state.memberQuickFilter = 'all'; renderApp();"
+              class="no-btn-scale text-[11px] text-amber-400 hover:underline font-bold">
+              Limpar filtros
+            </button>
+          ` : ''}
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+          <div class="md:col-span-6 flex items-center gap-1.5">
+            <div class="relative flex-1">
+              <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
               <input
                 id="member-search-input"
                 type="text"
-                placeholder="Buscar por nome, cargo ou congregação..."
+                placeholder="Buscar por nome, cargo, email ou congregação..."
                 value="${escapeHTML(state.memberSearch || '')}"
                 onkeydown="if(event.key === 'Enter') executeMemberSearch();"
-                class="bg-slate-900/90 border border-slate-800 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400 w-48 sm:w-64">
+                class="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/60 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none">
             </div>
             <button
               type="button"
               onclick="executeMemberSearch()"
-              class="px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs flex items-center gap-1.5 shadow-md glow-amber transition shrink-0"
-              title="Pesquisar Voluntário por Nome">
+              class="no-btn-scale px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs flex items-center gap-1 transition shrink-0">
               <i data-lucide="search" class="w-3.5 h-3.5"></i>
               <span>Pesquisar</span>
             </button>
-            ${state.memberSearch ? `
-              <button
-                type="button"
-                onclick="clearMemberSearch()"
-                class="px-2.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold shrink-0"
-                title="Limpar pesquisa de voluntário">
-                ✕ Limpar
-              </button>
-            ` : ''}
           </div>
 
-          <select
-            onchange="state.roleFilter = this.value; renderApp();"
-            class="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-cyan-400">
-            <option value="all" ${state.roleFilter === 'all' ? 'selected' : ''}>Todas as Funções (${state.roles.length})</option>
-            ${state.roles.map(r => `
-              <option value="${r.id}" ${state.roleFilter === r.id ? 'selected' : ''}>${r.shortName}</option>
-            `).join('')}
-          </select>
-
-          <!-- Filtro de Ordenação: A-Z, Z-A e Data de Registro -->
-          <div class="flex items-center gap-1.5">
-            <label for="member-sort-select" class="text-xs font-bold text-slate-400 hidden xl:inline">Ordenar:</label>
+          <div class="md:col-span-3">
             <select
-              id="member-sort-select"
-              onchange="state.memberSort = this.value; renderApp();"
-              class="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none focus:border-amber-400 font-semibold"
-              title="Ordenar Lista de Voluntários">
-              <option value="name_asc" ${(state.memberSort || 'name_asc') === 'name_asc' ? 'selected' : ''}>Ordem Alfabética (A a Z)</option>
-              <option value="name_desc" ${state.memberSort === 'name_desc' ? 'selected' : ''}>Ordem Alfabética (Z a A)</option>
-              <option value="date_desc" ${state.memberSort === 'date_desc' ? 'selected' : ''}>Data de Registro (Mais recentes)</option>
-              <option value="date_asc" ${state.memberSort === 'date_asc' ? 'selected' : ''}>Data de Registro (Mais antigos)</option>
+              onchange="state.roleFilter = this.value; renderApp();"
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none">
+              <option value="all" ${state.roleFilter === 'all' ? 'selected' : ''}>Todas as Funções (${state.roles.length})</option>
+              ${state.roles.map(r => `
+                <option value="${r.id}" ${state.roleFilter === r.id ? 'selected' : ''}>${escapeHTML(r.shortName)}</option>
+              `).join('')}
             </select>
           </div>
 
-          <button
-            onclick="copyAllMembersAccessForGroup()"
-            title="Copiar lista com link, login e senha de todos os voluntários para o grupo do WhatsApp"
-            class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800/90 hover:bg-slate-700 text-emerald-400 border border-emerald-500/30 font-bold text-xs transition">
-            <i data-lucide="share-2" class="w-4 h-4"></i>
-            <span>Copiar Acessos p/ WhatsApp</span>
-          </button>
-
-          <button
-            onclick="openMemberModal()"
-            class="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
-            <i data-lucide="user-plus" class="w-4 h-4"></i>
-            <span>Novo Membro</span>
-          </button>
+          <div class="md:col-span-3">
+            <select
+              id="member-sort-select"
+              onchange="state.memberSort = this.value; renderApp();"
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none font-semibold">
+              <option value="name_asc" ${(state.memberSort || 'name_asc') === 'name_asc' ? 'selected' : ''}>Ordem Alfabética (A a Z)</option>
+              <option value="name_desc" ${state.memberSort === 'name_desc' ? 'selected' : ''}>Ordem Alfabética (Z a A)</option>
+              <option value="date_desc" ${state.memberSort === 'date_desc' ? 'selected' : ''}>Data de Registro (Recentes)</option>
+              <option value="date_asc" ${state.memberSort === 'date_asc' ? 'selected' : ''}>Data de Registro (Antigos)</option>
+            </select>
+          </div>
         </div>
       </div>
 
-      ${state.memberSearch ? `
-        <div class="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex items-center justify-between gap-3 text-xs text-amber-200">
-          <span>🔍 Resultado da pesquisa por "<strong>${escapeHTML(state.memberSearch)}</strong>": <strong>${filteredMembers.length}</strong> voluntário(s) encontrado(s).</span>
-          <button onclick="clearMemberSearch()" class="text-amber-400 hover:underline font-bold text-xs">Exibir todos (${state.members.length})</button>
-        </div>
-      ` : ''}
+      <!-- Contador -->
+      <div class="flex items-center justify-between px-1 text-xs text-slate-400">
+        <span><strong class="text-slate-200">${sortedMembers.length}</strong> de ${totalMembersCount} voluntários encontrados</span>
+      </div>
 
       ${filteredMembers.length === 0 ? `
         <div class="glass-panel rounded-3xl p-8 border border-slate-800 text-center space-y-3">
@@ -8939,74 +9102,234 @@ function renderMembersTab() {
 // ABA 4: MAPA DE FUNÇÕES OPERACIONAIS DA MÍDIA
 // ============================================================================
 
+function setRoleSearch(value) {
+  state.roleSearch = value || '';
+  renderApp();
+  const el = document.getElementById('role-search-input');
+  if (el) {
+    el.focus();
+    el.setSelectionRange(el.value.length, el.value.length);
+  }
+}
+
 function renderRolesTab() {
   const loggedUser = getLoggedInUser();
   const isDirector = isPrivilegedUser(loggedUser) && state.mode === 'director';
-  const categories = [...new Set(state.roles.map(r => r.category))];
+  const cfg = getSystemConfig();
+  const categories = [...new Set(state.roles.map(r => r.category).filter(Boolean))];
+  const activeCat = state.roleCategoryFilter || 'all';
+  const searchTerm = (state.roleSearch || '').trim().toLowerCase();
+
+  const filteredRoles = state.roles.filter(r => {
+    const matchCat = activeCat === 'all' || r.category === activeCat;
+    const matchSearch = !searchTerm ||
+      (r.name || '').toLowerCase().includes(searchTerm) ||
+      (r.shortName || '').toLowerCase().includes(searchTerm) ||
+      (r.station || '').toLowerCase().includes(searchTerm) ||
+      (r.description || '').toLowerCase().includes(searchTerm) ||
+      (r.category || '').toLowerCase().includes(searchTerm);
+    return matchCat && matchSearch;
+  });
+
+  const visibleCategories = [...new Set(filteredRoles.map(r => r.category).filter(Boolean))];
+  const kpiTones = [
+    { icon: 'layers', tone: 'bg-blue-500/15 border-blue-500/25 text-blue-400' },
+    { icon: 'radio', tone: 'bg-emerald-500/15 border-emerald-500/25 text-emerald-400' },
+    { icon: 'camera', tone: 'bg-amber-500/15 border-amber-500/25 text-amber-400' },
+    { icon: 'sparkles', tone: 'bg-indigo-500/15 border-indigo-500/25 text-indigo-400' },
+    { icon: 'shield', tone: 'bg-teal-500/15 border-teal-500/25 text-teal-400' }
+  ];
+
+  const kpiCards = [
+    {
+      key: 'all',
+      label: 'Total de Funções',
+      val: state.roles.length,
+      icon: kpiTones[0].icon,
+      tone: kpiTones[0].tone
+    },
+    ...categories.slice(0, 4).map((cat, idx) => ({
+      key: cat,
+      label: cat,
+      val: state.roles.filter(r => r.category === cat).length,
+      icon: kpiTones[(idx + 1) % kpiTones.length].icon,
+      tone: kpiTones[(idx + 1) % kpiTones.length].tone
+    }))
+  ];
 
   return `
-    <div class="space-y-6 animate-view">
-      <div class="glass-panel rounded-3xl p-6 border border-slate-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 class="text-2xl font-display font-extrabold text-white">Estações & Funções da Mídia (${state.roles.length})</h1>
-          <p class="text-xs sm:text-sm text-slate-400 mt-1">
-             Estrutura operacional de funções e atribuições do departamento de mídia da Assembleia de Deus.
-          </p>
+    <div class="space-y-4 animate-view">
+      <!-- Breadcrumb & Cabeçalho (Modelo MIEADI) -->
+      <div class="space-y-1.5">
+        <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+          <span>${escapeHTML(cfg.appName)}</span>
+          <i data-lucide="chevron-right" class="w-3 h-3"></i>
+          <span class="text-slate-300">Funções & Estações</span>
         </div>
 
-        ${isDirector ? `
-          <button
-            onclick="openRoleModal()"
-            class="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs sm:text-sm shadow-sm transition shrink-0">
-            <i data-lucide="plus-circle" class="w-4 h-4"></i>
-            <span>Criar Nova Função</span>
-          </button>
-        ` : ''}
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="clapperboard" class="w-6 h-6 text-slate-300"></i>
+              <span>Estações & Funções da Mídia</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Estrutura operacional de funções, estações e atribuições da mídia • ${state.roles.length} funções em ${categories.length} categorias
+            </p>
+          </div>
+
+          ${isDirector ? `
+            <div class="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onclick="openRoleModal()"
+                class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Nova Função</span>
+              </button>
+            </div>
+          ` : ''}
+        </div>
       </div>
 
-      ${categories.map(cat => {
-        const roles = state.roles.filter(r => r.category === cat);
+      <!-- 5 KPI Cards Horizontais (Modelo MIEADI) -->
+      <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
+        ${kpiCards.map(kpi => {
+          const isActive = activeCat === kpi.key;
+          return `
+            <button
+              type="button"
+              onclick="state.roleCategoryFilter = '${escapeHTML(kpi.key).replace(/'/g, "\\'")}'; renderApp();"
+              class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
+                isActive
+                  ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+                  : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+              }">
+              <div class="min-w-0">
+                <span class="block text-[11px] font-medium text-slate-400 truncate">${escapeHTML(kpi.label)}</span>
+                <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${kpi.val}</span>
+              </div>
+              <span class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${kpi.tone}">
+                <i data-lucide="${kpi.icon}" class="w-4 h-4"></i>
+              </span>
+            </button>
+          `;
+        }).join('')}
+      </div>
+
+      <!-- Barra Filtros e Busca (Modelo MIEADI) -->
+      <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 space-y-3">
+        <div class="flex items-center justify-between gap-2">
+          <div class="flex items-center gap-2 text-xs font-bold text-slate-200">
+            <i data-lucide="filter" class="w-3.5 h-3.5 text-slate-400"></i>
+            <span>Filtros e Busca</span>
+          </div>
+          ${(searchTerm || activeCat !== 'all') ? `
+            <button
+              type="button"
+              onclick="state.roleSearch = ''; state.roleCategoryFilter = 'all'; renderApp();"
+              class="no-btn-scale text-[11px] text-amber-400 hover:underline font-bold">
+              Limpar filtros
+            </button>
+          ` : ''}
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+          <div class="md:col-span-8 relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input
+              id="role-search-input"
+              type="text"
+              placeholder="Buscar por função, estação, categoria ou descrição..."
+              value="${escapeHTML(state.roleSearch || '')}"
+              oninput="setRoleSearch(this.value)"
+              class="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/60 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none">
+          </div>
+
+          <div class="md:col-span-4">
+            <select
+              onchange="state.roleCategoryFilter = this.value; renderApp();"
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none">
+              <option value="all" ${activeCat === 'all' ? 'selected' : ''}>Todas as Categorias (${categories.length})</option>
+              ${categories.map(cat => `
+                <option value="${escapeHTML(cat)}" ${activeCat === cat ? 'selected' : ''}>${escapeHTML(cat)} (${state.roles.filter(r => r.category === cat).length})</option>
+              `).join('')}
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <!-- Contador -->
+      <div class="flex items-center justify-between px-1 text-xs text-slate-400">
+        <span><strong class="text-slate-200">${filteredRoles.length}</strong> de ${state.roles.length} funções encontradas</span>
+      </div>
+
+      ${filteredRoles.length === 0 ? `
+        <div class="glass-panel rounded-2xl p-8 border border-slate-800 text-center space-y-2">
+          <div class="w-12 h-12 rounded-2xl bg-amber-500/10 text-amber-400 flex items-center justify-center mx-auto">
+            <i data-lucide="search-x" class="w-6 h-6"></i>
+          </div>
+          <h3 class="text-sm font-bold text-white">Nenhuma função encontrada</h3>
+          <p class="text-xs text-slate-400">Tente ajustar os filtros ou a busca acima.</p>
+        </div>
+      ` : visibleCategories.map(cat => {
+        const roles = filteredRoles.filter(r => r.category === cat);
         return `
           <div class="space-y-3">
-            <h2 class="text-sm font-display font-bold uppercase tracking-wider text-cyan-300 px-1">${cat}</h2>
-            <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+            <div class="flex items-center justify-between px-1">
+              <h2 class="text-xs font-display font-bold uppercase tracking-wider text-cyan-300 flex items-center gap-2">
+                <span class="w-2 h-2 rounded-full bg-cyan-400"></span>
+                <span>${escapeHTML(cat)}</span>
+              </h2>
+              <span class="text-[11px] text-slate-500 font-semibold">${roles.length} ${roles.length === 1 ? 'função' : 'funções'}</span>
+            </div>
+
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
               ${roles.map(role => {
-                const qualified = state.members.filter(m => m.skills.includes(role.id));
+                const qualified = state.members.filter(m => (m.skills || []).includes(role.id));
                 return `
-                  <div class="glass-panel rounded-2xl p-5 border border-slate-800/80 flex flex-col justify-between space-y-4">
+                  <div class="glass-panel rounded-2xl p-4 border border-slate-800/80 hover:border-slate-700/90 transition flex flex-col justify-between space-y-3.5">
                     <div>
                       <div class="flex items-center justify-between gap-2 mb-3">
-                        <div class="w-10 h-10 rounded-2xl flex items-center justify-center border ${role.badgeClass}">
-                          <i data-lucide="${role.icon}" class="w-5 h-5"></i>
+                        <div class="flex items-center gap-2.5 min-w-0">
+                          <div class="w-10 h-10 rounded-xl flex items-center justify-center border shrink-0 ${role.badgeClass}">
+                            <i data-lucide="${role.icon}" class="w-5 h-5"></i>
+                          </div>
+                          <div class="min-w-0">
+                            <h3 class="text-sm font-display font-bold text-white truncate">${escapeHTML(role.name)}</h3>
+                            <p class="text-[11px] text-amber-300 font-medium truncate">📍 ${escapeHTML(role.station || 'Templo Sede')}</p>
+                          </div>
                         </div>
-                        <div class="flex items-center gap-1.5">
-                          <span class="text-xs font-bold px-2.5 py-1 rounded-full bg-slate-900 text-slate-300 border border-slate-800">
-                            ${qualified.length} habilitados
+
+                        <div class="flex items-center gap-1 shrink-0">
+                          <span class="text-[11px] font-bold px-2 py-0.5 rounded-lg bg-slate-900 text-slate-300 border border-slate-800">
+                            ${qualified.length}
                           </span>
                           ${isDirector ? `
                             <button
+                              type="button"
                               onclick="openRoleModal('${role.id}')"
                               title="Editar função"
-                              class="p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition">
+                              class="no-btn-scale p-1.5 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300 transition">
                               <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
                             </button>
                             <button
+                              type="button"
                               onclick="deleteRole('${role.id}')"
                               title="Excluir função"
-                              class="p-1.5 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition">
+                              class="no-btn-scale p-1.5 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition">
                               <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
                             </button>
                           ` : ''}
                         </div>
                       </div>
-                      <h3 class="text-base font-display font-bold text-white">${role.name}</h3>
-                      <p class="text-xs text-amber-300 font-medium mt-0.5">📍 ${role.station}</p>
-                      <p class="text-xs text-slate-400 mt-2 leading-relaxed">${role.description}</p>
+
+                      <p class="text-xs text-slate-400 leading-relaxed">${escapeHTML(role.description || '')}</p>
                     </div>
 
                     ${isDirector ? `
                       <div class="pt-3 border-t border-slate-800/80">
-                        <span class="text-[10px] uppercase tracking-wider text-slate-400 block mb-2">Equipe habilitada nesta função:</span>
+                        <span class="text-[10px] uppercase tracking-wider text-slate-500 font-bold block mb-1.5">Equipe habilitada (${qualified.length}):</span>
                         <div class="flex flex-wrap gap-1.5">
                           ${qualified.length > 0 ? qualified.map(m => `
                             <span class="text-[11px] px-2 py-0.5 rounded-lg bg-slate-900/90 text-slate-200 border border-slate-800">
@@ -11774,6 +12097,378 @@ function renderDashboardTab() {
 }
 
 // ============================================================================
+// ABA DEDICADA: MAPA DE CONTEÚDO & STORYBOARD DE PRODUÇÃO
+// ============================================================================
+
+function setContentTab(tab) {
+  state.contentTab = tab === 'storyboard' ? 'storyboard' : 'map';
+  renderApp();
+}
+
+function setContentSearch(val) {
+  state.contentSearch = (val || '').trim();
+  renderApp();
+  const inp = document.getElementById('content-search-input');
+  if (inp) {
+    inp.focus();
+    try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
+  }
+}
+
+function setContentStatusFilter(val) {
+  state.contentStatusFilter = val || 'all';
+  renderApp();
+}
+
+function closeContentItemModal() {
+  document.getElementById('modal-content-item')?.classList.add('hidden');
+}
+
+function openContentItemModal(itemId = null) {
+  const modal = document.getElementById('modal-content-item');
+  if (!modal) return;
+  const item = itemId ? (state.contentMap || []).find(c => c.id === itemId) : null;
+
+  const titleEl = document.getElementById('content-modal-title');
+  if (titleEl) titleEl.textContent = item ? 'Editar Item do Mapa de Conteúdo' : 'Novo Item no Mapa de Conteúdo';
+  document.getElementById('content-item-id').value = item ? item.id : '';
+  document.getElementById('content-item-title').value = item ? item.title : '';
+  document.getElementById('content-item-format').value = item ? item.format : 'Reels / Vídeo Vertical';
+  document.getElementById('content-item-date').value = item ? (item.date || '') : getTodayIsoLocal();
+  document.getElementById('content-item-status').value = item ? (item.status || 'idea') : 'idea';
+  document.getElementById('content-item-notes').value = item ? (item.notes || '') : '';
+
+  const ownerSel = document.getElementById('content-item-owner');
+  if (ownerSel) {
+    const sorted = sortItemsByCriteria(state.members, 'name_asc', m => m.name);
+    ownerSel.innerHTML = `<option value="">-- A definir --</option>` + sorted.map(m =>
+      `<option value="${m.id}" ${item && item.ownerId === m.id ? 'selected' : ''}>${escapeHTML(m.name)}</option>`
+    ).join('');
+  }
+
+  modal.classList.remove('hidden');
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function handleSaveContentItem(e) {
+  e.preventDefault();
+  if (!Array.isArray(state.contentMap)) state.contentMap = [];
+
+  const id = document.getElementById('content-item-id').value;
+  const title = document.getElementById('content-item-title').value.trim();
+  const format = document.getElementById('content-item-format').value;
+  const date = document.getElementById('content-item-date').value;
+  const ownerId = document.getElementById('content-item-owner').value;
+  const status = document.getElementById('content-item-status').value || 'idea';
+  const notes = document.getElementById('content-item-notes').value.trim();
+
+  if (!title) return;
+
+  if (id) {
+    const existing = state.contentMap.find(c => c.id === id);
+    if (existing) {
+      Object.assign(existing, { title, format, date, ownerId, status, notes, updatedAt: new Date().toISOString() });
+    }
+    showToast(`Conteúdo "${title}" atualizado!`, 'emerald');
+  } else {
+    state.contentMap.unshift({
+      id: 'cnt_' + Date.now(),
+      title,
+      format,
+      date,
+      ownerId,
+      status,
+      notes,
+      createdAt: new Date().toISOString()
+    });
+    showToast(`Conteúdo "${title}" adicionado ao Mapa de Conteúdo!`, 'emerald');
+  }
+
+  saveData();
+  closeContentItemModal();
+  renderApp();
+}
+
+function cycleContentItemStatus(itemId) {
+  const item = (state.contentMap || []).find(c => c.id === itemId);
+  if (!item) return;
+  const order = ['idea', 'production', 'approved', 'published'];
+  const idx = order.indexOf(item.status || 'idea');
+  item.status = order[(idx + 1) % order.length];
+  saveData();
+  renderApp();
+}
+
+function deleteContentItem(itemId) {
+  const item = (state.contentMap || []).find(c => c.id === itemId);
+  if (!item) return;
+  if (!confirm(`Remover "${item.title}" do Mapa de Conteúdo?`)) return;
+  state.contentMap = (state.contentMap || []).filter(c => c.id !== itemId);
+  saveData();
+  renderApp();
+  showToast('Item removido do Mapa de Conteúdo.', 'amber');
+}
+
+function renderContentAndStoryboardTab() {
+  const loggedUser = getLoggedInUser();
+  const effectiveUser = getEffectiveUser();
+  const canManage = isPrivilegedUser(loggedUser) || isPrivilegedUser(effectiveUser);
+  const isDirector = canManage && (state.mode === 'director' || effectiveUser?.roleType === 'leader');
+  const cfg = getSystemConfig();
+
+  const subTab = state.contentTab || 'map';
+  const items = Array.isArray(state.contentMap) ? state.contentMap : [];
+  const query = (state.contentSearch || '').toLowerCase().trim();
+  const statusFilter = state.contentStatusFilter || 'all';
+
+  const statusMeta = {
+    idea: { label: '💡 Ideia / Pauta', cls: 'badge-theme-cyan' },
+    production: { label: '🎬 Em Produção', cls: 'badge-theme-amber' },
+    approved: { label: '✅ Aprovado', cls: 'badge-theme-emerald' },
+    published: { label: '🚀 Publicado', cls: 'badge-theme-purple' }
+  };
+
+  const countByStatus = {
+    idea: items.filter(i => (i.status || 'idea') === 'idea').length,
+    production: items.filter(i => i.status === 'production').length,
+    approved: items.filter(i => i.status === 'approved').length,
+    published: items.filter(i => i.status === 'published').length
+  };
+
+  const filteredItems = items.filter(i => {
+    const matchStatus = statusFilter === 'all' || (i.status || 'idea') === statusFilter;
+    if (!matchStatus) return false;
+    if (!query) return true;
+    const owner = i.ownerId ? getMemberById(i.ownerId) : null;
+    return (
+      (i.title || '').toLowerCase().includes(query) ||
+      (i.format || '').toLowerCase().includes(query) ||
+      (i.notes || '').toLowerCase().includes(query) ||
+      (owner?.name || '').toLowerCase().includes(query)
+    );
+  });
+
+  const selectedSchedule = state.schedules.find(s => s.id === state.selectedScheduleId) || state.schedules[0] || null;
+
+  return `
+    <div class="space-y-5 animate-view">
+      <!-- Breadcrumb + Título + Sub-abas (Estilo MIEADI) -->
+      <div class="space-y-2">
+        <div class="text-[11px] text-slate-500 flex items-center gap-1.5">
+          <span>${escapeHTML(cfg.appName || 'AD MÍDIA HUB')}</span>
+          <span>›</span>
+          <span class="text-slate-300 font-semibold">Mapa de Conteúdo & Storyboard</span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="clapperboard" class="w-6 h-6 text-slate-300"></i>
+              <span>Mapa de Conteúdo & Storyboard</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Planeje pautas de Reels, Posts, Stories, Avisos e controle o roteiro visual (Storyboard) de cada culto.
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <div class="inline-flex p-1 rounded-xl bg-slate-900/90 border border-slate-800">
+              <button
+                type="button"
+                onclick="setContentTab('map')"
+                class="no-btn-scale px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  subTab === 'map' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }">
+                📋 Mapa de Conteúdo (${items.length})
+              </button>
+              <button
+                type="button"
+                onclick="setContentTab('storyboard')"
+                class="no-btn-scale px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  subTab === 'storyboard' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                }">
+                🎬 Storyboard de Culto
+              </button>
+            </div>
+
+            ${subTab === 'map' && canManage ? `
+              <button
+                type="button"
+                onclick="openContentItemModal()"
+                class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Novo Conteúdo</span>
+              </button>
+            ` : ''}
+          </div>
+        </div>
+      </div>
+
+      ${subTab === 'map' ? `
+        <!-- 4 KPI Cards do Mapa de Conteúdo (Estilo MIEADI) -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+          ${[
+            { k: 'all', label: 'Total de Pautas', val: items.length, icon: 'layout-list', tone: 'bg-blue-500/15 border-blue-500/25 text-blue-400' },
+            { k: 'production', label: 'Em Produção', val: countByStatus.production, icon: 'clapperboard', tone: 'bg-amber-500/15 border-amber-500/25 text-amber-400' },
+            { k: 'approved', label: 'Aprovados', val: countByStatus.approved, icon: 'check-circle-2', tone: 'bg-emerald-500/15 border-emerald-500/25 text-emerald-400' },
+            { k: 'published', label: 'Publicados', val: countByStatus.published, icon: 'rocket', tone: 'bg-indigo-500/15 border-indigo-500/25 text-indigo-400' }
+          ].map(kpi => `
+            <button
+              type="button"
+              onclick="setContentStatusFilter('${kpi.k}')"
+              class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
+                statusFilter === kpi.k
+                  ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+                  : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+              }">
+              <div>
+                <span class="block text-[11px] font-medium text-slate-400">${kpi.label}</span>
+                <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${kpi.val}</span>
+              </div>
+              <span class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${kpi.tone}">
+                <i data-lucide="${kpi.icon}" class="w-4 h-4"></i>
+              </span>
+            </button>
+          `).join('')}
+        </div>
+
+        <!-- Filtros e Busca do Mapa de Conteúdo -->
+        <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+          <div class="md:col-span-8 relative">
+            <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input
+              id="content-search-input"
+              type="text"
+              value="${escapeHTML(state.contentSearch || '')}"
+              oninput="setContentSearch(this.value)"
+              placeholder="Buscar conteúdo por título, formato, responsável ou legenda..."
+              class="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/60 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none" />
+          </div>
+          <div class="md:col-span-4">
+            <select
+              onchange="setContentStatusFilter(this.value)"
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none">
+              <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>Todos os Status</option>
+              <option value="idea" ${statusFilter === 'idea' ? 'selected' : ''}>💡 Ideia / Pauta</option>
+              <option value="production" ${statusFilter === 'production' ? 'selected' : ''}>🎬 Em Produção</option>
+              <option value="approved" ${statusFilter === 'approved' ? 'selected' : ''}>✅ Aprovado</option>
+              <option value="published" ${statusFilter === 'published' ? 'selected' : ''}>🚀 Publicado</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Grade de Itens do Mapa de Conteúdo -->
+        ${filteredItems.length > 0 ? `
+          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+            ${filteredItems.map(item => {
+              const st = statusMeta[item.status] || statusMeta.idea;
+              const owner = item.ownerId ? getMemberById(item.ownerId) : null;
+              const dateLabel = item.date ? item.date.split('-').reverse().join('/') : 'Sem data';
+              return `
+                <div class="rounded-2xl p-4 bg-slate-900/75 border border-slate-800/90 hover:border-slate-700 transition flex flex-col justify-between gap-3">
+                  <div class="space-y-2">
+                    <div class="flex items-start justify-between gap-2">
+                      <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-800 text-slate-200 border border-slate-700 truncate">
+                        ${escapeHTML(item.format || 'Conteúdo')}
+                      </span>
+                      <button
+                        type="button"
+                        onclick="${canManage ? `cycleContentItemStatus('${item.id}')` : ''}"
+                        title="${canManage ? 'Clique para avançar o status' : ''}"
+                        class="no-btn-scale px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${st.cls}">
+                        ${st.label}
+                      </button>
+                    </div>
+                    <h3 class="text-sm font-display font-bold text-white leading-snug">${escapeHTML(item.title)}</h3>
+                    ${item.notes ? `<p class="text-[11px] text-slate-300 leading-relaxed whitespace-pre-line">${escapeHTML(item.notes)}</p>` : ''}
+                  </div>
+
+                  <div class="space-y-2 pt-2 border-t border-slate-800/80">
+                    <div class="flex items-center justify-between text-[11px] text-slate-400">
+                      <span>📅 ${dateLabel}</span>
+                      <span class="truncate ml-2">👤 <strong class="text-slate-200">${escapeHTML(owner ? owner.name : 'A definir')}</strong></span>
+                    </div>
+                    ${canManage ? `
+                      <div class="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onclick="openContentItemModal('${item.id}')"
+                          class="no-btn-scale flex-1 py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold flex items-center justify-center gap-1 transition">
+                          <i data-lucide="pencil" class="w-3 h-3"></i>
+                          <span>Editar</span>
+                        </button>
+                        <button
+                          type="button"
+                          onclick="cycleContentItemStatus('${item.id}')"
+                          class="no-btn-scale py-1.5 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-bold transition">
+                          Avançar Status →
+                        </button>
+                        <button
+                          type="button"
+                          onclick="deleteContentItem('${item.id}')"
+                          title="Excluir pauta"
+                          class="no-btn-scale p-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 transition">
+                          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                        </button>
+                      </div>
+                    ` : ''}
+                  </div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <div class="glass-panel rounded-2xl p-8 text-center border border-slate-800 space-y-3">
+            <div class="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto">
+              <i data-lucide="clapperboard" class="w-6 h-6"></i>
+            </div>
+            <div>
+              <h3 class="text-sm font-display font-bold text-white">Mapa de Conteúdo pronto para usar!</h3>
+              <p class="text-xs text-slate-400 max-w-md mx-auto mt-1">
+                Cadastre suas pautas de Reels, Posts, Stories, Avisos de Telão e Aftermovies para organizar toda a produção da equipe.
+              </p>
+            </div>
+            ${canManage ? `
+              <button
+                type="button"
+                onclick="openContentItemModal()"
+                class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Criar Primeira Pauta de Conteúdo</span>
+              </button>
+            ` : ''}
+          </div>
+        `}
+      ` : `
+        <!-- SUB-ABA 2: STORYBOARD DE PRODUÇÃO DO CULTO -->
+        <div class="space-y-4">
+          ${state.schedules.length > 0 ? `
+            <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div class="text-xs text-slate-300 font-semibold">Selecione o culto para visualizar ou ajustar o Storyboard:</div>
+              <select
+                onchange="selectSchedule(this.value)"
+                class="bg-slate-950/90 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white font-semibold focus:outline-none focus:border-amber-400">
+                ${state.schedules.map(s => `
+                  <option value="${s.id}" ${selectedSchedule && s.id === selectedSchedule.id ? 'selected' : ''}>
+                    ${formatDateBR(s.date).full} — ${escapeHTML(s.title)}
+                  </option>
+                `).join('')}
+              </select>
+            </div>
+            ${selectedSchedule ? renderStoryboardPanel(selectedSchedule, isDirector) : ''}
+          ` : `
+            <div class="glass-panel rounded-2xl p-8 text-center border border-slate-800 space-y-2">
+              <div class="text-sm font-bold text-white">Nenhuma escala cadastrada para montar Storyboard</div>
+              <p class="text-xs text-slate-400">Crie uma escala de culto primeiro e o Storyboard ficará pronto para editar cada cena e corte de câmera.</p>
+            </div>
+          `}
+        </div>
+      `}
+    </div>
+  `;
+}
+
+// ============================================================================
 // RENDERIZAÇÃO PRINCIPAL
 // ============================================================================
 
@@ -11802,6 +12497,8 @@ function renderApp() {
     mainContent = renderMembersTab();
   } else if (state.activeTab === 'roles') {
     mainContent = renderRolesTab();
+  } else if (state.activeTab === 'content_studio') {
+    mainContent = renderContentAndStoryboardTab();
   } else if (state.activeTab === 'attendance') {
     mainContent = renderAttendanceTab();
   } else if (state.activeTab === 'reports') {

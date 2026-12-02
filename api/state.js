@@ -287,6 +287,7 @@ export default async function handler(req, res) {
         roles: body.roles,
         members: body.members,
         schedules: Array.isArray(body.schedules) ? body.schedules : [],
+        contentMap: Array.isArray(body.contentMap) ? body.contentMap : [],
         systemConfig: body.systemConfig && typeof body.systemConfig === 'object' ? body.systemConfig : undefined,
         updatedAt: new Date().toISOString(),
         updatedBy: typeof body.updatedBy === 'string' ? body.updatedBy.slice(0, 120) : 'system'
