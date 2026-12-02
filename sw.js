@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v65-conteudo-kanban-ctrlk-mieadi-auditoria';
+const CACHE_NAME = 'ad-midia-hub-cache-v66-dev-xp-exclusivo-fernando';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

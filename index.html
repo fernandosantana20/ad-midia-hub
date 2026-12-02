@@ -1557,6 +1557,87 @@
     </div>
   </div>
 
+  <!-- MODAL: CONTROLE EXCLUSIVO DE XP (DESENVOLVEDOR FERNANDO SANTANA) -->
+  <div id="modal-dev-xp" onclick="if(event.target === this) closeDevXpModal()" class="hidden fixed inset-0 z-[85] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+    <div class="glass-panel rounded-3xl max-w-lg w-full p-5 sm:p-6 border border-amber-500/45 shadow-2xl animate-view space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400">
+            <i data-lucide="sliders" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-display font-extrabold text-white">Gerenciar / Limpar XP (Dev)</h3>
+            <p class="text-[11px] text-amber-300/90">Exclusivo do Desenvolvedor Fernando Santana</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeDevXpModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <div class="space-y-3.5">
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Voluntário Alvo</label>
+          <select
+            id="dev-xp-member-select"
+            onchange="updateDevXpModalPreview()"
+            class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 py-2.5 text-xs text-white font-semibold focus:outline-none focus:border-amber-400">
+          </select>
+        </div>
+
+        <div class="rounded-2xl p-3.5 bg-slate-950/80 border border-slate-800 flex items-center justify-between">
+          <span class="text-xs text-slate-400">XP Atual:</span>
+          <strong id="dev-xp-current-display" class="text-lg font-display font-extrabold text-amber-400">0 XP</strong>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Definir Quantidade Exata de XP</label>
+          <div class="flex items-center gap-2">
+            <input
+              id="dev-xp-target-value"
+              type="number"
+              min="0"
+              step="10"
+              placeholder="Ex: 0, 250, 1000"
+              class="flex-1 bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono text-white focus:outline-none focus:border-amber-400" />
+            <button
+              type="button"
+              onclick="applyDevXpExact()"
+              class="no-btn-scale px-4 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-xs transition shrink-0">
+              Aplicar XP
+            </button>
+          </div>
+        </div>
+
+        <div>
+          <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1.5">Ajuste Rápido (Somar / Subtrair)</span>
+          <div class="grid grid-cols-4 gap-2">
+            <button type="button" onclick="adjustDevXpDelta(-500)" class="no-btn-scale py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-extrabold transition">-500</button>
+            <button type="button" onclick="adjustDevXpDelta(-100)" class="no-btn-scale py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 text-xs font-extrabold transition">-100</button>
+            <button type="button" onclick="adjustDevXpDelta(100)" class="no-btn-scale py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-extrabold transition">+100</button>
+            <button type="button" onclick="adjustDevXpDelta(500)" class="no-btn-scale py-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 text-xs font-extrabold transition">+500</button>
+          </div>
+        </div>
+
+        <div class="pt-3 border-t border-slate-800 flex flex-wrap items-center justify-between gap-2">
+          <button
+            type="button"
+            onclick="clearDevXpTarget()"
+            class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/35 text-rose-300 border border-rose-500/40 text-xs font-extrabold transition">
+            <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            <span>Limpar XP (Zerar p/ 0)</span>
+          </button>
+          <button
+            type="button"
+            onclick="closeDevXpModal()"
+            class="no-btn-scale px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-bold transition">
+            Fechar
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="./data.js"></script>
   <script src="./app.js"></script>
 </body>

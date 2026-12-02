@@ -2360,11 +2360,11 @@ function getMemberGamificationStats(memberId) {
 
 function resetAllMembersXP() {
   const logged = getLoggedInUser();
-  if (!isPrivilegedUser(logged)) {
-    showToast('Apenas a liderança pode zerar os XPs da equipe.', 'rose');
+  if (!isDeveloperUser(logged)) {
+    showToast('Acesso restrito: apenas o Desenvolvedor Fernando Santana pode limpar ou alterar XP.', 'rose');
     return;
   }
-  if (!confirm('Deseja zerar o XP, estrelas e histórico de frequência de todos os usuários cadastrados?')) return;
+  if (!confirm('Deseja zerar o XP, estrelas e histórico de frequência de TODOS os usuários cadastrados?')) return;
   state.members.forEach(m => {
     m.historyParticipations = 0;
     m.bonusXp = 0;
@@ -2375,6 +2375,159 @@ function resetAllMembersXP() {
   saveData();
   renderApp();
   showToast('Todos os XPs dos usuários foram zerados (0 XP)!', 'cyan');
+}
+
+function getMemberBaseXpWithoutBonus(memberId) {
+  const member = getMemberById(memberId);
+  if (!member) return 0;
+  let currentConfirmed = 0;
+  let swapsRequested = 0;
+  state.schedules.forEach(s => {
+    (s.assignments || []).forEach(a => {
+      if (a.memberId === memberId) {
+        if (a.status === 'confirmed') currentConfirmed++;
+        if (a.status === 'swap_requested') swapsRequested++;
+      }
+    });
+  });
+  const qrCount = Array.isArray(member.attendanceLogs) ? member.attendanceLogs.length : 0;
+  const historyCount = member.historyParticipations || 0;
+  const starRating = typeof member.starRating === 'number' ? member.starRating : 0;
+  return historyCount * 100 + currentConfirmed * 120 + qrCount * 150 + starRating * 30 - swapsRequested * 30;
+}
+
+function setMemberExactXpDev(member, targetXp) {
+  const safeTarget = Math.max(0, Math.round(Number(targetXp) || 0));
+  const baseXp = getMemberBaseXpWithoutBonus(member.id);
+  member.bonusXp = safeTarget - baseXp;
+}
+
+function openDevXpModal(memberId = '') {
+  if (!isDeveloperUser(getLoggedInUser())) {
+    showToast('Acesso restrito: apenas o Desenvolvedor Fernando Santana pode gerenciar XP.', 'rose');
+    return;
+  }
+  const modal = document.getElementById('modal-dev-xp');
+  const sel = document.getElementById('dev-xp-member-select');
+  if (!modal || !sel) return;
+
+  const sorted = sortItemsByCriteria(state.members, 'name_asc', m => m.name);
+  sel.innerHTML =
+    `<option value="__ALL__">🌐 TODOS OS VOLUNTÁRIOS (${state.members.length})</option>` +
+    sorted.map(m => {
+      const stats = getMemberGamificationStats(m.id);
+      return `<option value="${m.id}" ${m.id === memberId ? 'selected' : ''}>${escapeHTML(m.name)} — ${stats.xp} XP</option>`;
+    }).join('');
+
+  if (memberId && sorted.some(m => m.id === memberId)) {
+    sel.value = memberId;
+  }
+
+  updateDevXpModalPreview();
+  modal.classList.remove('hidden');
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function closeDevXpModal() {
+  document.getElementById('modal-dev-xp')?.classList.add('hidden');
+}
+
+function updateDevXpModalPreview() {
+  const sel = document.getElementById('dev-xp-member-select');
+  const disp = document.getElementById('dev-xp-current-display');
+  const inp = document.getElementById('dev-xp-target-value');
+  if (!sel || !disp || !inp) return;
+
+  if (sel.value === '__ALL__') {
+    const total = state.members.reduce((acc, m) => acc + (getMemberGamificationStats(m.id)?.xp || 0), 0);
+    disp.textContent = `${total} XP (soma geral)`;
+    inp.value = '0';
+  } else {
+    const stats = getMemberGamificationStats(sel.value);
+    const curXp = stats ? stats.xp : 0;
+    disp.textContent = `${curXp} XP`;
+    inp.value = String(curXp);
+  }
+}
+
+function applyDevXpExact() {
+  if (!isDeveloperUser(getLoggedInUser())) {
+    showToast('Acesso restrito ao Desenvolvedor Fernando Santana.', 'rose');
+    return;
+  }
+  const sel = document.getElementById('dev-xp-member-select');
+  const inp = document.getElementById('dev-xp-target-value');
+  if (!sel || !inp) return;
+
+  const targetXp = Math.max(0, Math.round(Number(inp.value) || 0));
+
+  if (sel.value === '__ALL__') {
+    if (!confirm(`Definir exatamente ${targetXp} XP para TODOS os ${state.members.length} voluntários?`)) return;
+    state.members.forEach(m => setMemberExactXpDev(m, targetXp));
+    showToast(`XP de todos os voluntários alterado para ${targetXp} XP!`, 'emerald');
+  } else {
+    const member = getMemberById(sel.value);
+    if (!member) return;
+    setMemberExactXpDev(member, targetXp);
+    showToast(`XP de ${member.name} alterado para ${targetXp} XP!`, 'emerald');
+  }
+
+  saveData();
+  renderApp();
+  openDevXpModal(sel.value === '__ALL__' ? '' : sel.value);
+}
+
+function adjustDevXpDelta(delta) {
+  if (!isDeveloperUser(getLoggedInUser())) {
+    showToast('Acesso restrito ao Desenvolvedor Fernando Santana.', 'rose');
+    return;
+  }
+  const sel = document.getElementById('dev-xp-member-select');
+  if (!sel) return;
+  const numDelta = Math.round(Number(delta) || 0);
+
+  if (sel.value === '__ALL__') {
+    state.members.forEach(m => {
+      const cur = getMemberGamificationStats(m.id)?.xp || 0;
+      setMemberExactXpDev(m, Math.max(0, cur + numDelta));
+    });
+    showToast(`Ajuste de ${numDelta > 0 ? '+' : ''}${numDelta} XP aplicado a todos!`, 'emerald');
+  } else {
+    const member = getMemberById(sel.value);
+    if (!member) return;
+    const cur = getMemberGamificationStats(member.id)?.xp || 0;
+    const next = Math.max(0, cur + numDelta);
+    setMemberExactXpDev(member, next);
+    showToast(`${member.name}: ${next} XP (${numDelta > 0 ? '+' : ''}${numDelta} XP)`, 'emerald');
+  }
+
+  saveData();
+  renderApp();
+  openDevXpModal(sel.value === '__ALL__' ? '' : sel.value);
+}
+
+function clearDevXpTarget() {
+  if (!isDeveloperUser(getLoggedInUser())) {
+    showToast('Acesso restrito ao Desenvolvedor Fernando Santana.', 'rose');
+    return;
+  }
+  const sel = document.getElementById('dev-xp-member-select');
+  if (!sel) return;
+
+  if (sel.value === '__ALL__') {
+    if (!confirm('Limpar o XP de TODOS os voluntários para 0 XP? (Mantém cadastros e escalas)')) return;
+    state.members.forEach(m => setMemberExactXpDev(m, 0));
+    showToast('XP de todos os voluntários limpo para 0 XP!', 'cyan');
+  } else {
+    const member = getMemberById(sel.value);
+    if (!member) return;
+    setMemberExactXpDev(member, 0);
+    showToast(`XP de ${member.name} limpo para 0 XP!`, 'cyan');
+  }
+
+  saveData();
+  renderApp();
+  openDevXpModal(sel.value === '__ALL__' ? '' : sel.value);
 }
 
 // ============================================================================
@@ -9722,6 +9875,7 @@ function renderRankingTab() {
   const loggedUser = getLoggedInUser();
   const canManage = isPrivilegedUser(loggedUser);
   const isDirector = canManage;
+  const isDev = isDeveloperUser(loggedUser);
   const cfg = getSystemConfig();
   const rankings = getRankingsList();
   const top3 = rankings.slice(0, 3);
@@ -9750,13 +9904,22 @@ function renderRankingTab() {
           </div>
 
           <div class="flex flex-wrap items-center gap-2 shrink-0">
-            ${canManage ? `
+            ${isDev ? `
+              <button
+                type="button"
+                onclick="openDevXpModal()"
+                title="Exclusivo do Desenvolvedor Fernando Santana: alterar, somar, subtrair ou zerar XP"
+                class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-extrabold text-xs shadow-sm transition">
+                <i data-lucide="sliders" class="w-3.5 h-3.5"></i>
+                <span>Alterar / Limpar XP (Dev)</span>
+              </button>
               <button
                 type="button"
                 onclick="resetAllMembersXP()"
+                title="Exclusivo do Desenvolvedor Fernando Santana: zerar XP, estrelas e histórico"
                 class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 font-bold text-xs transition">
                 <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
-                <span>Zerar XP</span>
+                <span>Zerar Tudo (Dev)</span>
               </button>
             ` : ''}
           </div>
@@ -9898,6 +10061,17 @@ function renderRankingTab() {
                   <div class="px-3 py-1.5 rounded-xl bg-slate-950 border border-cyan-500/30 text-cyan-300 font-display font-extrabold text-sm min-w-[90px] text-center">
                     ${item.xp} XP
                   </div>
+
+                  ${isDev ? `
+                    <button
+                      type="button"
+                      onclick="openDevXpModal('${item.member.id}')"
+                      title="Exclusivo Dev Fernando: alterar ou limpar XP deste voluntário"
+                      class="no-btn-scale px-2.5 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold flex items-center gap-1 shadow-sm transition">
+                      <i data-lucide="sliders" class="w-3.5 h-3.5"></i>
+                      <span>XP</span>
+                    </button>
+                  ` : ''}
 
                   ${isDirector ? `
                     <button
@@ -11934,7 +12108,7 @@ function renderDashboardTab() {
         return (b.starRating || 0) - (a.starRating || 0);
       });
     } else if (sortMode === 'xp_desc') {
-      list = [...list].sort((a, b) => (getMemberStats(b).xp || 0) - (getMemberStats(a).xp || 0));
+      list = [...list].sort((a, b) => (getMemberGamificationStats(b).xp || 0) - (getMemberGamificationStats(a).xp || 0));
     } else {
       list = sortItemsByCriteria(list, 'name_asc', m => m.name);
     }
@@ -13439,6 +13613,7 @@ document.addEventListener('keydown', (e) => {
     }
   } else if (e.key === 'Escape') {
     closeQuickSearchModal();
+    closeDevXpModal();
   }
 });
 
