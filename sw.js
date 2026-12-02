@@ -2,13 +2,14 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v71-layout-sidebar-skalacrew';
+const CACHE_NAME = 'ad-midia-hub-cache-v72-equipamentos-standby-conflitos-avisos-turnos';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './styles.css',
   './data.js',
   './content-studio.js',
+  './operations-hub.js',
   './app.js',
   './manifest.json',
   './icons/icon-192.png',

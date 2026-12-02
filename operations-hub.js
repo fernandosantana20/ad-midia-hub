@@ -1,0 +1,843 @@
+// ============================================================================
+// AD MÍDIA HUB — HUB OPERACIONAL AVANÇADO (EQUIPAMENTOS, STANDBY, CONFLITOS, AVISOS, TURNOS)
+// ============================================================================
+
+function getDefaultEquipmentsSeed() {
+  return [
+    { id: 'eq_1', code: 'PAT-001', name: 'Câmera Principal (Câm 1)', category: 'Câmera', status: 'available', notes: 'Tripé Central + Lente Tele', checkedOutBy: '', checkedOutAt: '', scheduleId: '', history: [] },
+    { id: 'eq_2', code: 'PAT-002', name: 'Câmera Gimbal (Câm 2)', category: 'Câmera', status: 'available', notes: 'Gimbal Estabilizador + Bateria', checkedOutBy: '', checkedOutAt: '', scheduleId: '', history: [] },
+    { id: 'eq_3', code: 'PAT-003', name: 'Kit Rádio Intercom (4 un.)', category: 'Comunicação', status: 'available', notes: 'Ilha Master / Direção / Câmeras', checkedOutBy: '', checkedOutAt: '', scheduleId: '', history: [] },
+    { id: 'eq_4', code: 'PAT-004', name: 'Cartões SD 128GB + Case', category: 'Armazenamento', status: 'available', notes: 'Formatar antes do culto', checkedOutBy: '', checkedOutAt: '', scheduleId: '', history: [] },
+    { id: 'eq_5', code: 'PAT-005', name: 'Kit Crachás Oficiais Mídia', category: 'Identificação', status: 'available', notes: 'Uso obrigatório no templo', checkedOutBy: '', checkedOutAt: '', scheduleId: '', history: [] }
+  ];
+}
+
+// ============================================================================
+// 1. CONTROLE DE EQUIPAMENTOS / PATRIMÔNIO (CAUTELA)
+// ============================================================================
+
+function openEquipmentModal(eqId = null) {
+  const modal = document.getElementById('modal-equipment');
+  if (!modal) return;
+  const eq = eqId ? (state.equipments || []).find(e => e.id === eqId) : null;
+  document.getElementById('equipment-modal-title').textContent = eq ? 'Editar Equipamento' : 'Novo Equipamento / Patrimônio';
+  document.getElementById('eq-id').value = eq ? eq.id : '';
+  document.getElementById('eq-code').value = eq ? (eq.code || '') : `PAT-${String((state.equipments || []).length + 1).padStart(3, '0')}`;
+  document.getElementById('eq-name').value = eq ? eq.name : '';
+  document.getElementById('eq-category').value = eq ? (eq.category || 'Câmera') : 'Câmera';
+  document.getElementById('eq-status').value = eq ? (eq.status || 'available') : 'available';
+  document.getElementById('eq-notes').value = eq ? (eq.notes || '') : '';
+  modal.classList.remove('hidden');
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function closeEquipmentModal() {
+  document.getElementById('modal-equipment')?.classList.add('hidden');
+}
+
+function handleSaveEquipment(e) {
+  e.preventDefault();
+  if (!Array.isArray(state.equipments)) state.equipments = [];
+  const id = document.getElementById('eq-id').value;
+  const code = document.getElementById('eq-code').value.trim().toUpperCase();
+  const name = document.getElementById('eq-name').value.trim();
+  const category = document.getElementById('eq-category').value || 'Câmera';
+  const status = document.getElementById('eq-status').value || 'available';
+  const notes = document.getElementById('eq-notes').value.trim();
+  if (!name) return;
+
+  if (id) {
+    const existing = state.equipments.find(x => x.id === id);
+    if (existing) {
+      Object.assign(existing, { code, name, category, status, notes });
+      if (status === 'available') {
+        existing.checkedOutBy = '';
+        existing.checkedOutAt = '';
+        existing.scheduleId = '';
+      }
+    }
+    showToast(`Equipamento "${name}" atualizado!`, 'emerald');
+  } else {
+    state.equipments.push({
+      id: 'eq_' + Date.now(),
+      code,
+      name,
+      category,
+      status,
+      notes,
+      checkedOutBy: '',
+      checkedOutAt: '',
+      scheduleId: '',
+      history: []
+    });
+    showToast(`Equipamento "${name}" cadastrado!`, 'emerald');
+  }
+
+  saveData();
+  closeEquipmentModal();
+  renderApp();
+}
+
+function openEquipmentCheckoutModal(eqId) {
+  const modal = document.getElementById('modal-equipment-checkout');
+  if (!modal) return;
+  const eq = (state.equipments || []).find(e => e.id === eqId);
+  if (!eq) return;
+
+  document.getElementById('eq-checkout-id').value = eq.id;
+  document.getElementById('eq-checkout-name').textContent = `${eq.code ? `[${eq.code}] ` : ''}${eq.name}`;
+
+  const memSel = document.getElementById('eq-checkout-member');
+  if (memSel) {
+    const sorted = sortItemsByCriteria(state.members, 'name_asc', m => m.name);
+    memSel.innerHTML = sorted.map(m => `<option value="${m.id}">${escapeHTML(m.name)}</option>`).join('');
+  }
+
+  const schedSel = document.getElementById('eq-checkout-schedule');
+  if (schedSel) {
+    schedSel.innerHTML = `<option value="">-- Uso Geral / Sem culto específico --</option>` +
+      (state.schedules || []).map(s => `<option value="${s.id}">${formatDateBR(s.date).short} — ${escapeHTML(s.title)}</option>`).join('');
+  }
+
+  modal.classList.remove('hidden');
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function closeEquipmentCheckoutModal() {
+  document.getElementById('modal-equipment-checkout')?.classList.add('hidden');
+}
+
+function handleConfirmEquipmentCheckout(e) {
+  e.preventDefault();
+  const eqId = document.getElementById('eq-checkout-id').value;
+  const memberId = document.getElementById('eq-checkout-member').value;
+  const scheduleId = document.getElementById('eq-checkout-schedule').value;
+  const eq = (state.equipments || []).find(x => x.id === eqId);
+  const member = getMemberById(memberId);
+  if (!eq || !member) return;
+
+  const nowStr = new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  eq.status = 'in_use';
+  eq.checkedOutBy = member.id;
+  eq.checkedOutAt = nowStr;
+  eq.scheduleId = scheduleId || '';
+  if (!Array.isArray(eq.history)) eq.history = [];
+  eq.history.unshift({ action: 'Retirado', by: member.name, at: nowStr });
+  eq.history = eq.history.slice(0, 15);
+
+  saveData();
+  closeEquipmentCheckoutModal();
+  renderApp();
+  showToast(`Cautela registrada: ${eq.name} com ${member.name}!`, 'amber');
+}
+
+function returnEquipment(eqId) {
+  const eq = (state.equipments || []).find(x => x.id === eqId);
+  if (!eq) return;
+  const holder = eq.checkedOutBy ? getMemberById(eq.checkedOutBy)?.name : 'Voluntário';
+  const nowStr = new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  eq.status = 'available';
+  eq.checkedOutBy = '';
+  eq.checkedOutAt = '';
+  eq.scheduleId = '';
+  if (!Array.isArray(eq.history)) eq.history = [];
+  eq.history.unshift({ action: 'Devolvido', by: holder || 'Equipe', at: nowStr });
+  eq.history = eq.history.slice(0, 15);
+  saveData();
+  renderApp();
+  showToast(`"${eq.name}" devolvido e disponível no almoxarifado!`, 'emerald');
+}
+
+function deleteEquipment(eqId) {
+  const eq = (state.equipments || []).find(x => x.id === eqId);
+  if (!eq || !confirm(`Excluir "${eq.name}" do patrimônio?`)) return;
+  state.equipments = (state.equipments || []).filter(x => x.id !== eqId);
+  saveData();
+  renderApp();
+  showToast('Equipamento removido.', 'amber');
+}
+
+function setEquipmentSearch(val) {
+  state.equipmentSearch = val || '';
+  renderApp();
+  const inp = document.getElementById('equipment-search-input');
+  if (inp) {
+    inp.focus();
+    try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
+  }
+}
+
+function renderEquipmentsTab() {
+  const loggedUser = getLoggedInUser();
+  const effectiveUser = getEffectiveUser();
+  const canManage = isPrivilegedUser(loggedUser) || isPrivilegedUser(effectiveUser);
+  const cfg = getSystemConfig();
+  const list = Array.isArray(state.equipments) ? state.equipments : [];
+  const q = (state.equipmentSearch || '').trim().toLowerCase();
+  const stFilter = state.equipmentStatusFilter || 'all';
+
+  const availCount = list.filter(e => e.status === 'available').length;
+  const inUseCount = list.filter(e => e.status === 'in_use').length;
+  const maintCount = list.filter(e => e.status === 'maintenance').length;
+
+  const filtered = list.filter(e => {
+    if (stFilter !== 'all' && e.status !== stFilter) return false;
+    if (!q) return true;
+    const holder = e.checkedOutBy ? getMemberById(e.checkedOutBy)?.name : '';
+    return (
+      (e.name || '').toLowerCase().includes(q) ||
+      (e.code || '').toLowerCase().includes(q) ||
+      (e.category || '').toLowerCase().includes(q) ||
+      (e.notes || '').toLowerCase().includes(q) ||
+      (holder || '').toLowerCase().includes(q)
+    );
+  });
+
+  const statusMeta = {
+    available: { label: '✓ Disponível', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/35' },
+    in_use: { label: '📡 Em Campo', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/40' },
+    maintenance: { label: '🔧 Manutenção', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/35' }
+  };
+
+  return `
+    <div class="space-y-4 animate-view">
+      <!-- Breadcrumb + Header -->
+      <div class="space-y-1.5">
+        <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+          <span>${escapeHTML(cfg.appName)}</span>
+          <i data-lucide="chevron-right" class="w-3 h-3"></i>
+          <span class="text-slate-300">Equipamentos &amp; Cautela</span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="package" class="w-6 h-6 text-amber-400"></i>
+              <span>Equipamentos &amp; Cautela de Patrimônio</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Controle quem retirou e devolveu câmeras, lentes, gimbals, rádios intercom, cartões SD e crachás
+            </p>
+          </div>
+          ${canManage ? `
+            <button
+              type="button"
+              onclick="openEquipmentModal()"
+              class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow-sm transition shrink-0">
+              <i data-lucide="plus" class="w-4 h-4"></i>
+              <span>Novo Equipamento</span>
+            </button>
+          ` : ''}
+        </div>
+      </div>
+
+      <!-- 4 KPI Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        ${[
+          { k: 'all', label: 'Patrimônio Total', val: list.length, icon: 'package', tone: 'bg-blue-500/15 border-blue-500/25 text-blue-400' },
+          { k: 'available', label: 'Disponíveis', val: availCount, icon: 'check-circle-2', tone: 'bg-emerald-500/15 border-emerald-500/25 text-emerald-400' },
+          { k: 'in_use', label: 'Em Campo (Cautela)', val: inUseCount, icon: 'radio', tone: 'bg-amber-500/15 border-amber-500/25 text-amber-400' },
+          { k: 'maintenance', label: 'Manutenção', val: maintCount, icon: 'wrench', tone: 'bg-rose-500/15 border-rose-500/25 text-rose-400' }
+        ].map(kpi => `
+          <button
+            type="button"
+            onclick="state.equipmentStatusFilter = '${kpi.k}'; renderApp();"
+            class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
+              stFilter === kpi.k
+                ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+                : 'bg-slate-900/65 border-slate-800/90 hover:border-slate-700'
+            }">
+            <div>
+              <span class="block text-[11px] font-medium text-slate-400">${kpi.label}</span>
+              <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${kpi.val}</span>
+            </div>
+            <span class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${kpi.tone}">
+              <i data-lucide="${kpi.icon}" class="w-4 h-4"></i>
+            </span>
+          </button>
+        `).join('')}
+      </div>
+
+      <!-- Busca e Filtro -->
+      <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
+        <div class="md:col-span-8 relative">
+          <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input
+            id="equipment-search-input"
+            type="text"
+            value="${escapeHTML(state.equipmentSearch || '')}"
+            oninput="setEquipmentSearch(this.value)"
+            placeholder="Buscar por código PAT, equipamento, categoria ou responsável..."
+            class="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/60 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none" />
+        </div>
+        <div class="md:col-span-4">
+          <select
+            onchange="state.equipmentStatusFilter = this.value; renderApp();"
+            class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none">
+            <option value="all" ${stFilter === 'all' ? 'selected' : ''}>Todos os Status (${list.length})</option>
+            <option value="available" ${stFilter === 'available' ? 'selected' : ''}>✓ Disponíveis (${availCount})</option>
+            <option value="in_use" ${stFilter === 'in_use' ? 'selected' : ''}>📡 Em Campo (${inUseCount})</option>
+            <option value="maintenance" ${stFilter === 'maintenance' ? 'selected' : ''}>🔧 Manutenção (${maintCount})</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Grade de Equipamentos -->
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+        ${filtered.map(eq => {
+          const st = statusMeta[eq.status] || statusMeta.available;
+          const holder = eq.checkedOutBy ? getMemberById(eq.checkedOutBy) : null;
+          const sched = eq.scheduleId ? state.schedules.find(s => s.id === eq.scheduleId) : null;
+          const lastHist = (eq.history || [])[0];
+
+          return `
+            <div class="rounded-2xl p-4 bg-slate-900/75 border border-slate-800/90 hover:border-slate-700 transition flex flex-col justify-between gap-3">
+              <div class="space-y-2">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex items-center gap-1.5">
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-mono font-bold bg-slate-950 text-cyan-300 border border-slate-800">${escapeHTML(eq.code || 'PAT')}</span>
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-300">${escapeHTML(eq.category || 'Mídia')}</span>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold border ${st.cls}">${st.label}</span>
+                </div>
+
+                <h3 class="text-sm font-display font-extrabold text-white">${escapeHTML(eq.name)}</h3>
+                ${eq.notes ? `<p class="text-[11px] text-slate-400">${escapeHTML(eq.notes)}</p>` : ''}
+
+                ${eq.status === 'in_use' && holder ? `
+                  <div class="p-2.5 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] space-y-0.5">
+                    <div class="text-amber-300 font-bold">👤 Com: ${escapeHTML(holder.name)}</div>
+                    <div class="text-slate-300 text-[10px]">⏰ Retirado em ${escapeHTML(eq.checkedOutAt || 'hoje')}${sched ? ` • ${escapeHTML(sched.title)}` : ''}</div>
+                  </div>
+                ` : lastHist ? `
+                  <div class="text-[10px] text-slate-500">Último registro: ${escapeHTML(lastHist.action)} por ${escapeHTML(lastHist.by)} (${escapeHTML(lastHist.at)})</div>
+                ` : ''}
+              </div>
+
+              ${canManage ? `
+                <div class="flex items-center gap-1.5 pt-2.5 border-t border-slate-800/80">
+                  ${eq.status === 'in_use' ? `
+                    <button
+                      type="button"
+                      onclick="returnEquipment('${eq.id}')"
+                      class="no-btn-scale flex-1 py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs transition">
+                      ✓ Registrar Devolução
+                    </button>
+                  ` : eq.status === 'available' ? `
+                    <button
+                      type="button"
+                      onclick="openEquipmentCheckoutModal('${eq.id}')"
+                      class="no-btn-scale flex-1 py-1.5 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs transition">
+                      📤 Retirar p/ Culto
+                    </button>
+                  ` : `
+                    <button
+                      type="button"
+                      onclick="returnEquipment('${eq.id}')"
+                      class="no-btn-scale flex-1 py-1.5 px-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-emerald-500/30 font-bold text-xs transition">
+                      ✓ Liberar da Manutenção
+                    </button>
+                  `}
+                  <button
+                    type="button"
+                    onclick="openEquipmentModal('${eq.id}')"
+                    title="Editar equipamento"
+                    class="no-btn-scale p-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">
+                    <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                  </button>
+                  <button
+                    type="button"
+                    onclick="deleteEquipment('${eq.id}')"
+                    title="Excluir equipamento"
+                    class="no-btn-scale p-1.5 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition">
+                    <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+                  </button>
+                </div>
+              ` : ''}
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// 3. BLOQUEIO DE CHOQUE DE HORÁRIO + INDISPONIBILIDADE NO CALENDÁRIO
+// ============================================================================
+
+function getMemberSchedulingConflict(memberId, targetSched) {
+  if (!memberId || !targetSched) return null;
+  const member = getMemberById(memberId);
+  if (!member) return null;
+
+  const targetDate = String(targetSched.date || '').trim();
+  if (targetDate && Array.isArray(member.blockedDates) && member.blockedDates.includes(targetDate)) {
+    return { type: 'unavailable', label: 'Indisponível nesta data' };
+  }
+
+  // Checar choque de horário: escalado em outro culto na mesma data
+  const otherSched = (state.schedules || []).find(s =>
+    s.id !== targetSched.id &&
+    !s.archived &&
+    s.date === targetDate &&
+    (s.assignments || []).some(a => a.memberId === memberId)
+  );
+  if (otherSched) {
+    return { type: 'clash', label: `Choque: já escalado em "${otherSched.title}"` };
+  }
+  return null;
+}
+
+function addMemberBlockedDate(memberId) {
+  const inp = document.getElementById('member-block-date-input');
+  const dateVal = inp ? inp.value : '';
+  if (!dateVal) {
+    showToast('Escolha uma data no calendário primeiro.', 'amber');
+    return;
+  }
+  const member = getMemberById(memberId);
+  if (!member) return;
+  if (!Array.isArray(member.blockedDates)) member.blockedDates = [];
+  if (!member.blockedDates.includes(dateVal)) {
+    member.blockedDates.push(dateVal);
+    member.blockedDates.sort();
+    saveData();
+    renderApp();
+    showToast(`Data ${dateVal.split('-').reverse().join('/')} marcada como indisponível!`, 'emerald');
+  } else {
+    showToast('Esta data já está marcada como indisponível.', 'amber');
+  }
+}
+
+function removeMemberBlockedDate(memberId, dateVal) {
+  const member = getMemberById(memberId);
+  if (!member || !Array.isArray(member.blockedDates)) return;
+  member.blockedDates = member.blockedDates.filter(d => d !== dateVal);
+  saveData();
+  renderApp();
+  showToast('Data liberada novamente para escalas!', 'cyan');
+}
+
+function renderMemberBlockedDatesCard(member) {
+  if (!member) return '';
+  const dates = Array.isArray(member.blockedDates) ? [...member.blockedDates].sort() : [];
+  return `
+    <div class="glass-panel rounded-3xl p-5 border border-amber-500/30 space-y-3">
+      <div class="flex items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-display font-extrabold text-white flex items-center gap-2">
+            <i data-lucide="calendar-off" class="w-4 h-4 text-amber-400"></i>
+            <span>Minhas Datas de Indisponibilidade</span>
+          </h3>
+          <p class="text-[11px] text-slate-400 mt-0.5">
+            Informe os dias em que você não poderá servir — o sistema avisa a liderança automaticamente ao montar a escala.
+          </p>
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center gap-2">
+        <input
+          id="member-block-date-input"
+          type="date"
+          min="${getTodayIsoLocal()}"
+          class="bg-slate-950/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-amber-400" />
+        <button
+          type="button"
+          onclick="addMemberBlockedDate('${member.id}')"
+          class="no-btn-scale px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs transition">
+          + Bloquear Data
+        </button>
+      </div>
+
+      <div class="flex flex-wrap gap-1.5">
+        ${dates.length > 0 ? dates.map(d => `
+          <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-500/15 text-rose-200 border border-rose-500/35 text-xs font-bold">
+            <span>🚫 ${d.split('-').reverse().join('/')}</span>
+            <button type="button" onclick="removeMemberBlockedDate('${member.id}', '${d}')" title="Remover indisponibilidade" class="hover:text-white">✕</button>
+          </span>
+        `).join('') : `<span class="text-xs text-slate-500 italic">Nenhuma data bloqueada — disponível para todos os cultos.</span>`}
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// 2, 5, 6. PAINEL OPERACIONAL DO CULTO (STANDBY + AVISOS OFICIAIS + TURNOS)
+// ============================================================================
+
+function addStandbyMember(schedId) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  if (!sched) return;
+  const memId = document.getElementById('standby-member-select')?.value;
+  const roleId = document.getElementById('standby-role-select')?.value || '';
+  if (!memId) return;
+  if (!Array.isArray(sched.standby)) sched.standby = [];
+  if (sched.standby.some(st => st.memberId === memId)) {
+    showToast('Este voluntário já está na lista de reservas deste culto.', 'amber');
+    return;
+  }
+  sched.standby.push({ id: 'stb_' + Date.now(), memberId: memId, roleId });
+  saveData();
+  renderApp();
+  showToast('Voluntário adicionado à Equipe de Reserva (Standby)!', 'emerald');
+}
+
+function removeStandbyMember(schedId, standbyId) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  if (!sched || !Array.isArray(sched.standby)) return;
+  sched.standby = sched.standby.filter(st => st.id !== standbyId);
+  saveData();
+  renderApp();
+}
+
+function activateStandbyInOneClick(schedId, standbyId) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  if (!sched || !Array.isArray(sched.standby)) return;
+  const stb = sched.standby.find(x => x.id === standbyId);
+  if (!stb) return;
+  const member = getMemberById(stb.memberId);
+  if (!member) return;
+
+  // Tenta substituir automaticamente uma vaga com pedido de troca, ou uma vaga vazia da função sugerida
+  const swapTarget = (sched.assignments || []).find(a => a.status === 'swap_requested' && (!stb.roleId || a.roleId === stb.roleId))
+    || (sched.assignments || []).find(a => a.status === 'swap_requested');
+
+  let roleName = 'Mídia';
+  if (swapTarget) {
+    swapTarget.memberId = member.id;
+    swapTarget.status = 'confirmed';
+    swapTarget.swapNote = '';
+    roleName = getRoleById(swapTarget.roleId).shortName;
+  } else {
+    const roleId = stb.roleId || (member.skills && member.skills[0]) || state.roles[0]?.id || 'extra_apoio';
+    if (!Array.isArray(sched.assignments)) sched.assignments = [];
+    sched.assignments.push({
+      roleId,
+      memberId: member.id,
+      status: 'confirmed'
+    });
+    roleName = getRoleById(roleId).shortName;
+  }
+
+  sched.standby = sched.standby.filter(x => x.id !== standbyId);
+  saveData();
+  renderApp();
+  showToast(`⚡ ${member.name} acionado da Reserva para "${roleName}"!`, 'emerald');
+
+  // Abre convocação imediata no WhatsApp
+  const phone = String(member.phone || '').replace(/\D/g, '');
+  const msg = encodeURIComponent(
+    `⚡ *CONVOCAÇÃO DE RESERVA — ${getSystemConfig().appName}*\n\n` +
+    `Graça e Paz, *${member.nickname || member.name.split(' ')[0]}*! 🙏\n` +
+    `Você foi acionado(a) da Equipe de Reserva para atuar em *${roleName}* no culto *${sched.title}* (${formatDateBR(sched.date).full} às ${sched.startTime || '19:30'}).\n\n` +
+    `Call Time: ${sched.callTime || '18:45'} • Contamos com você! 🔥`
+  );
+  const fullPhone = phone ? (phone.startsWith('55') ? phone : `55${phone}`) : '';
+  window.open(`https://wa.me/${fullPhone}?text=${msg}`, '_blank');
+}
+
+function addScheduleNotice(schedId) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  const inp = document.getElementById('schedule-notice-input');
+  const text = (inp?.value || '').trim();
+  if (!sched || !text) return;
+  const logged = getLoggedInUser();
+  if (!Array.isArray(sched.notices)) sched.notices = [];
+  sched.notices.unshift({
+    id: 'ntc_' + Date.now(),
+    text,
+    author: logged ? logged.name : 'Liderança',
+    pinned: true,
+    at: new Date().toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })
+  });
+  saveData();
+  renderApp();
+  showToast('Aviso oficial publicado no mural do culto!', 'emerald');
+}
+
+function deleteScheduleNotice(schedId, noticeId) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  if (!sched || !Array.isArray(sched.notices)) return;
+  sched.notices = sched.notices.filter(n => n.id !== noticeId);
+  saveData();
+  renderApp();
+}
+
+function shareNoticeWhatsApp(schedId, noticeId) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  const notice = (sched?.notices || []).find(n => n.id === noticeId);
+  if (!sched || !notice) return;
+  const msg = encodeURIComponent(
+    `📢 *AVISO OFICIAL — ${sched.title}*\n` +
+    `📅 ${formatDateBR(sched.date).full}\n\n` +
+    `${notice.text}\n\n` +
+    `— _${notice.author} (${getSystemConfig().appName})_`
+  );
+  window.open(`https://wa.me/?text=${msg}`, '_blank');
+}
+
+function ensureOperationBlocks(sched) {
+  if (!sched.operationBlocks || typeof sched.operationBlocks !== 'object') {
+    sched.operationBlocks = {
+      montagem: { time: '17:30 - 18:45', memberIds: [] },
+      culto: { time: `${sched.startTime || '19:30'} - 21:30`, memberIds: [] },
+      desmontagem: { time: '21:30 - 22:15', memberIds: [] }
+    };
+  }
+  return sched.operationBlocks;
+}
+
+function updateOperationBlockTime(schedId, blockKey, val) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  if (!sched) return;
+  const blocks = ensureOperationBlocks(sched);
+  if (blocks[blockKey]) {
+    blocks[blockKey].time = val;
+    saveData();
+  }
+}
+
+function addOperationBlockMember(schedId, blockKey) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  const sel = document.getElementById(`op-block-sel-${blockKey}`);
+  const memId = sel?.value;
+  if (!sched || !memId) return;
+  const blocks = ensureOperationBlocks(sched);
+  if (!Array.isArray(blocks[blockKey].memberIds)) blocks[blockKey].memberIds = [];
+  if (!blocks[blockKey].memberIds.includes(memId)) {
+    blocks[blockKey].memberIds.push(memId);
+    saveData();
+    renderApp();
+  }
+}
+
+function removeOperationBlockMember(schedId, blockKey, memId) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  if (!sched) return;
+  const blocks = ensureOperationBlocks(sched);
+  blocks[blockKey].memberIds = (blocks[blockKey].memberIds || []).filter(id => id !== memId);
+  saveData();
+  renderApp();
+}
+
+function renderScheduleOperationsHub(sched, isDirector) {
+  if (!sched) return '';
+  const standbyList = Array.isArray(sched.standby) ? sched.standby : [];
+  const notices = Array.isArray(sched.notices) ? sched.notices : [];
+  const blocks = ensureOperationBlocks(sched);
+  const sortedMembers = sortItemsByCriteria(state.members, 'name_asc', m => m.name);
+
+  // Alerta automático de conflitos / indisponibilidade nesta escala
+  const conflicts = [];
+  (sched.assignments || []).forEach(a => {
+    const conf = getMemberSchedulingConflict(a.memberId, sched);
+    if (conf) {
+      const m = getMemberById(a.memberId);
+      const r = getRoleById(a.roleId);
+      conflicts.push({ memberName: m?.name || 'Voluntário', roleName: r.shortName, label: conf.label });
+    }
+  });
+
+  const blockDefs = [
+    { key: 'montagem', label: '1. Montagem', icon: 'wrench', tone: 'border-amber-500/35 bg-amber-500/5 text-amber-300' },
+    { key: 'culto', label: '2. Operação no Culto', icon: 'radio', tone: 'border-emerald-500/35 bg-emerald-500/5 text-emerald-300' },
+    { key: 'desmontagem', label: '3. Desmontagem', icon: 'package-check', tone: 'border-cyan-500/35 bg-cyan-500/5 text-cyan-300' }
+  ];
+
+  return `
+    <div class="space-y-4">
+      ${conflicts.length > 0 ? `
+        <div class="rounded-2xl p-4 bg-rose-500/15 border border-rose-500/45 space-y-1.5">
+          <div class="text-xs font-extrabold text-rose-300 flex items-center gap-1.5">
+            <i data-lucide="alert-triangle" class="w-4 h-4"></i>
+            <span>Alerta de Conflito / Indisponibilidade nesta Escala (${conflicts.length})</span>
+          </div>
+          <div class="flex flex-wrap gap-1.5">
+            ${conflicts.map(c => `
+              <span class="px-2.5 py-1 rounded-lg bg-slate-950/80 border border-rose-500/35 text-[11px] text-rose-200 font-semibold">
+                ⚠️ <strong>${escapeHTML(c.memberName)}</strong> (${escapeHTML(c.roleName)}): ${escapeHTML(c.label)}
+              </span>
+            `).join('')}
+          </div>
+        </div>
+      ` : ''}
+
+      <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+        <!-- ITEM 2: EQUIPE DE RESERVA (STANDBY) + 1 CLIQUE -->
+        <div class="glass-panel rounded-3xl p-4 sm:p-5 border border-amber-500/30 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-display font-extrabold text-white flex items-center gap-2">
+                <i data-lucide="shield-plus" class="w-4 h-4 text-amber-400"></i>
+                <span>Equipe de Reserva (Standby)</span>
+              </h3>
+              <p class="text-[11px] text-slate-400">Acione um reserva em 1 clique com convocação imediata no WhatsApp.</p>
+            </div>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">${standbyList.length} reservas</span>
+          </div>
+
+          ${isDirector ? `
+            <div class="grid grid-cols-1 sm:grid-cols-12 gap-2">
+              <select id="standby-member-select" class="sm:col-span-5 bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white">
+                ${sortedMembers.map(m => {
+                  const c = getMemberSchedulingConflict(m.id, sched);
+                  return `<option value="${m.id}">${escapeHTML(m.name)}${c ? ' ⚠️' : ''}</option>`;
+                }).join('')}
+              </select>
+              <select id="standby-role-select" class="sm:col-span-4 bg-slate-950/90 border border-slate-800 rounded-xl px-2.5 py-2 text-xs text-white">
+                <option value="">Qualquer função</option>
+                ${state.roles.map(r => `<option value="${r.id}">${escapeHTML(r.shortName)}</option>`).join('')}
+              </select>
+              <button type="button" onclick="addStandbyMember('${sched.id}')" class="no-btn-scale sm:col-span-3 py-2 px-3 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs transition">+ Reserva</button>
+            </div>
+          ` : ''}
+
+          <div class="space-y-2">
+            ${standbyList.length === 0 ? `
+              <div class="text-xs text-slate-500 italic py-2">Nenhum reserva escalado para este culto ainda.</div>
+            ` : standbyList.map(st => {
+              const m = getMemberById(st.memberId);
+              const r = st.roleId ? getRoleById(st.roleId) : null;
+              if (!m) return '';
+              return `
+                <div class="p-2.5 rounded-xl bg-slate-900/85 border border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex items-center gap-2 min-w-0">
+                    ${renderMemberAvatar(m, 'w-8 h-8 rounded-full text-[11px]', false)}
+                    <div class="min-w-0">
+                      <div class="text-xs font-bold text-white truncate">${escapeHTML(m.name)}</div>
+                      <div class="text-[10px] text-amber-300 truncate">${r ? `Função: ${escapeHTML(r.shortName)}` : 'Reserva Geral'}</div>
+                    </div>
+                  </div>
+                  ${isDirector ? `
+                    <div class="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onclick="activateStandbyInOneClick('${sched.id}', '${st.id}')"
+                        class="no-btn-scale px-2.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-[11px] flex items-center gap-1 transition">
+                        <i data-lucide="zap" class="w-3 h-3"></i>
+                        <span>Acionar (1 Clique)</span>
+                      </button>
+                      <button
+                        type="button"
+                        onclick="removeStandbyMember('${sched.id}', '${st.id}')"
+                        class="no-btn-scale p-1.5 rounded-xl bg-slate-800 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300 transition">
+                        <i data-lucide="x" class="w-3.5 h-3.5"></i>
+                      </button>
+                    </div>
+                  ` : ''}
+                </div>
+              `;
+            }).join('')}
+          </div>
+        </div>
+
+        <!-- ITEM 5: MURAL DE AVISOS OFICIAIS DO CULTO -->
+        <div class="glass-panel rounded-3xl p-4 sm:p-5 border border-cyan-500/30 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <div>
+              <h3 class="text-sm font-display font-extrabold text-white flex items-center gap-2">
+                <i data-lucide="megaphone" class="w-4 h-4 text-cyan-400"></i>
+                <span>Mural de Avisos Oficiais</span>
+              </h3>
+              <p class="text-[11px] text-slate-400">Comunicados fixados para toda a equipe escalada neste culto.</p>
+            </div>
+            <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">${notices.length} avisos</span>
+          </div>
+
+          ${isDirector ? `
+            <div class="flex items-center gap-2">
+              <input
+                id="schedule-notice-input"
+                type="text"
+                placeholder="Ex: Passagem de som 18:30, todos de roupa preta + crachá..."
+                class="flex-1 bg-slate-950/90 border border-slate-800 focus:border-cyan-400 rounded-xl px-3 py-2 text-xs text-white focus:outline-none" />
+              <button
+                type="button"
+                onclick="addScheduleNotice('${sched.id}')"
+                class="no-btn-scale px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-extrabold text-xs transition shrink-0">
+                Publicar
+              </button>
+            </div>
+          ` : ''}
+
+          <div class="space-y-2 max-h-56 overflow-y-auto">
+            ${notices.length === 0 ? `
+              <div class="text-xs text-slate-500 italic py-2">Nenhum aviso oficial publicado para este culto ainda.</div>
+            ` : notices.map(n => `
+              <div class="p-3 rounded-xl bg-slate-900/85 border border-cyan-500/25 space-y-1.5">
+                <p class="text-xs text-slate-100 leading-relaxed">${escapeHTML(n.text)}</p>
+                <div class="flex items-center justify-between gap-2 text-[10px] text-slate-400">
+                  <span>📌 ${escapeHTML(n.author)} • ${escapeHTML(n.at)}</span>
+                  <div class="flex items-center gap-1.5">
+                    <button type="button" onclick="shareNoticeWhatsApp('${sched.id}', '${n.id}')" class="no-btn-scale text-emerald-400 hover:underline font-bold">WhatsApp</button>
+                    ${isDirector ? `
+                      <button type="button" onclick="deleteScheduleNotice('${sched.id}', '${n.id}')" class="no-btn-scale text-rose-400 hover:underline font-bold">Excluir</button>
+                    ` : ''}
+                  </div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+
+      <!-- ITEM 6: DIVISÃO EM BLOCOS (MONTAGEM → CULTO → DESMONTAGEM) -->
+      <div class="glass-panel rounded-3xl p-4 sm:p-5 border border-slate-800/90 space-y-3">
+        <div>
+          <h3 class="text-sm font-display font-extrabold text-white flex items-center gap-2">
+            <i data-lucide="clock-3" class="w-4 h-4 text-emerald-400"></i>
+            <span>Turnos da Operação: Montagem → Culto → Desmontagem</span>
+          </h3>
+          <p class="text-[11px] text-slate-400">Organize horários e equipes separadas para montagem, operação ao vivo e desmontagem.</p>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-3">
+          ${blockDefs.map(b => {
+            const blk = blocks[b.key] || { time: '', memberIds: [] };
+            return `
+              <div class="rounded-2xl p-3.5 border ${b.tone} space-y-2.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="text-xs font-display font-extrabold flex items-center gap-1.5">
+                    <i data-lucide="${b.icon}" class="w-3.5 h-3.5"></i>
+                    <span>${b.label}</span>
+                  </span>
+                  ${isDirector ? `
+                    <input
+                      type="text"
+                      value="${escapeHTML(blk.time || '')}"
+                      onchange="updateOperationBlockTime('${sched.id}', '${b.key}', this.value)"
+                      placeholder="Horário"
+                      class="w-28 bg-slate-950/90 border border-slate-800 rounded-lg px-2 py-0.5 text-[10px] font-mono text-white text-center" />
+                  ` : `<span class="text-[10px] font-mono text-slate-300">${escapeHTML(blk.time || '')}</span>`}
+                </div>
+
+                <div class="flex flex-wrap gap-1.5 min-h-[28px]">
+                  ${(blk.memberIds || []).length > 0 ? blk.memberIds.map(mid => {
+                    const m = getMemberById(mid);
+                    if (!m) return '';
+                    return `
+                      <span class="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-slate-950/90 border border-slate-800 text-[11px] text-slate-200 font-semibold">
+                        <span>${escapeHTML(m.name.split(' ')[0])}</span>
+                        ${isDirector ? `<button type="button" onclick="removeOperationBlockMember('${sched.id}', '${b.key}', '${mid}')" class="text-slate-500 hover:text-rose-400">✕</button>` : ''}
+                      </span>
+                    `;
+                  }).join('') : `<span class="text-[11px] text-slate-500 italic">Sem equipe atribuída</span>`}
+                </div>
+
+                ${isDirector ? `
+                  <div class="flex items-center gap-1.5 pt-1">
+                    <select id="op-block-sel-${b.key}" class="flex-1 min-w-0 bg-slate-950/90 border border-slate-800 rounded-lg px-2 py-1 text-[11px] text-white">
+                      ${sortedMembers.map(m => `<option value="${m.id}">${escapeHTML(m.name)}</option>`).join('')}
+                    </select>
+                    <button type="button" onclick="addOperationBlockMember('${sched.id}', '${b.key}')" class="no-btn-scale px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-bold">+</button>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    </div>
+  `;
+}

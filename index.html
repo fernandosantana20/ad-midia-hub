@@ -2000,8 +2000,108 @@
     </div>
   </div>
 
+  <!-- MODAL: CRIAR / EDITAR EQUIPAMENTO (PATRIMÔNIO) -->
+  <div id="modal-equipment" onclick="if(event.target === this) closeEquipmentModal()" class="hidden fixed inset-0 z-[85] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+    <div class="glass-panel rounded-3xl max-w-lg w-full p-5 sm:p-6 border border-amber-500/40 shadow-2xl animate-view space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400">
+            <i data-lucide="package" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 id="equipment-modal-title" class="text-base font-display font-extrabold text-white">Novo Equipamento / Patrimônio</h3>
+            <p class="text-[11px] text-slate-400">Cadastre câmeras, lentes, rádios intercom, gimbals, SDs e crachás</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeEquipmentModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <form onsubmit="handleSaveEquipment(event)" class="space-y-3.5">
+        <input id="eq-id" type="hidden" />
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Código PAT</label>
+            <input id="eq-code" type="text" placeholder="PAT-001" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs font-mono text-white" />
+          </div>
+          <div class="sm:col-span-2">
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Nome do Equipamento *</label>
+            <input id="eq-name" type="text" required placeholder="Ex: Sony FX30 + Lente 50mm" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Categoria</label>
+            <select id="eq-category" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              <option value="Câmera">📹 Câmera / Lente</option>
+              <option value="Estabilizador">🎥 Gimbal / Tripé</option>
+              <option value="Comunicação">🎧 Rádio Intercom</option>
+              <option value="Áudio">🎙️ Microfone / Áudio</option>
+              <option value="Armazenamento">💾 Cartão SD / SSD</option>
+              <option value="Energia">🔋 Bateria / Carregador</option>
+              <option value="Identificação">🪪 Crachá / Colete</option>
+              <option value="Outros">📦 Outros</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Status</label>
+            <select id="eq-status" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              <option value="available">✓ Disponível</option>
+              <option value="in_use">📡 Em Campo</option>
+              <option value="maintenance">🔧 Manutenção</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Observações / Acessórios</label>
+          <textarea id="eq-notes" rows="2" placeholder="Ex: Acompanha 2 baterias, cabo HDMI e case..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+          <button type="button" onclick="closeEquipmentModal()" class="no-btn-scale px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Cancelar</button>
+          <button type="submit" class="no-btn-scale px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold">Salvar Equipamento</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: RETIRADA / CAUTELA DE EQUIPAMENTO -->
+  <div id="modal-equipment-checkout" onclick="if(event.target === this) closeEquipmentCheckoutModal()" class="hidden fixed inset-0 z-[85] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+    <div class="glass-panel rounded-3xl max-w-md w-full p-5 sm:p-6 border border-amber-500/40 shadow-2xl animate-view space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div>
+          <h3 class="text-base font-display font-extrabold text-white">Registrar Retirada (Cautela)</h3>
+          <p id="eq-checkout-name" class="text-xs text-amber-300 font-bold mt-0.5"></p>
+        </div>
+        <button type="button" onclick="closeEquipmentCheckoutModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <form onsubmit="handleConfirmEquipmentCheckout(event)" class="space-y-3.5">
+        <input id="eq-checkout-id" type="hidden" />
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Voluntário Responsável *</label>
+          <select id="eq-checkout-member" required class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white"></select>
+        </div>
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Culto / Evento (Opcional)</label>
+          <select id="eq-checkout-schedule" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-white"></select>
+        </div>
+        <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+          <button type="button" onclick="closeEquipmentCheckoutModal()" class="no-btn-scale px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Cancelar</button>
+          <button type="submit" class="no-btn-scale px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold">Confirmar Retirada</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script src="./data.js"></script>
   <script src="./content-studio.js"></script>
+  <script src="./operations-hub.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

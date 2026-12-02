@@ -13,7 +13,8 @@ const STORAGE_KEYS = {
   THEME: 'ad_midia_theme',
   SYSTEM_CONFIG: 'ad_midia_system_config_v1',
   CONTENT_MAP: 'ad_midia_content_map_v1',
-  CONTENT_STUDIO: 'ad_midia_content_studio_v1'
+  CONTENT_STUDIO: 'ad_midia_content_studio_v1',
+  EQUIPMENTS: 'ad_midia_equipments_v1'
 };
 
 const DEFAULT_SYSTEM_CONFIG = {
@@ -116,6 +117,9 @@ const state = {
   selectedLogisticsEventId: 'evt_abertura',
   mobileSidebarOpen: false,
   contentStudio: null,
+  equipments: [],
+  equipmentSearch: '',
+  equipmentStatusFilter: 'all',
   cloudVersion: 0,
   cloudAuditLog: [],
   cloudSyncStatus: 'syncing', // 'synced' | 'syncing' | 'local'
@@ -408,6 +412,9 @@ async function syncFromCloud(silent = false) {
         if (cloudData.contentStudio && typeof cloudData.contentStudio === 'object') {
           state.contentStudio = mergeContentStudio(cloudData.contentStudio);
         }
+        if (Array.isArray(cloudData.equipments)) {
+          state.equipments = cloudData.equipments;
+        }
         if (typeof cloudData.version === 'number') state.cloudVersion = cloudData.version;
         if (Array.isArray(cloudData.auditLog)) state.cloudAuditLog = cloudData.auditLog;
         if (cloudData.systemConfig && typeof cloudData.systemConfig === 'object') {
@@ -452,6 +459,7 @@ async function pushToCloud(forceOverwrite = false) {
     schedules: state.schedules,
     contentMap: Array.isArray(state.contentMap) ? state.contentMap : [],
     contentStudio: getContentStudio(),
+    equipments: Array.isArray(state.equipments) ? state.equipments : [],
     systemConfig: getSystemConfig(),
     updatedAt: nowIso,
     updatedBy: actorLabel
@@ -885,6 +893,7 @@ function loadData() {
     const savedSchedules = localStorage.getItem(STORAGE_KEYS.SCHEDULES);
     const savedContentMap = localStorage.getItem(STORAGE_KEYS.CONTENT_MAP);
     const savedContentStudio = localStorage.getItem(STORAGE_KEYS.CONTENT_STUDIO);
+    const savedEquipments = localStorage.getItem(STORAGE_KEYS.EQUIPMENTS);
     const savedSystemConfig = localStorage.getItem(STORAGE_KEYS.SYSTEM_CONFIG);
 
     state.roles = savedRoles ? JSON.parse(savedRoles) : [...window.MEDIA_ROLES];
@@ -892,6 +901,7 @@ function loadData() {
     state.schedules = savedSchedules ? JSON.parse(savedSchedules) : [...window.INITIAL_SCHEDULES];
     state.contentMap = savedContentMap ? JSON.parse(savedContentMap) : [];
     state.contentStudio = savedContentStudio ? mergeContentStudio(JSON.parse(savedContentStudio)) : mergeContentStudio(null);
+    state.equipments = savedEquipments ? JSON.parse(savedEquipments) : getDefaultEquipmentsSeed();
     state.systemConfig = savedSystemConfig ? mergeSystemConfig(JSON.parse(savedSystemConfig)) : mergeSystemConfig(null);
 
     if (!localStorage.getItem(STORAGE_KEYS.THEME) && state.systemConfig.defaultTheme) {
@@ -916,6 +926,7 @@ function saveLocalCacheOnly() {
   localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(state.schedules));
   localStorage.setItem(STORAGE_KEYS.CONTENT_MAP, JSON.stringify(Array.isArray(state.contentMap) ? state.contentMap : []));
   localStorage.setItem(STORAGE_KEYS.CONTENT_STUDIO, JSON.stringify(getContentStudio()));
+  localStorage.setItem(STORAGE_KEYS.EQUIPMENTS, JSON.stringify(Array.isArray(state.equipments) ? state.equipments : []));
   localStorage.setItem(STORAGE_KEYS.SYSTEM_CONFIG, JSON.stringify(getSystemConfig()));
   localStorage.setItem(STORAGE_KEYS.MODE, state.mode);
   localStorage.setItem(STORAGE_KEYS.ACTIVE_MEMBER, state.activeMemberId);
@@ -5955,9 +5966,9 @@ function autoFillSchedule(scheduleId) {
       return;
     }
 
-    // Find eligible active members who have this skill, aren't blocked on this date, and aren't used yet in this service
+    // Find eligible active members who have this skill, aren't blocked/clashing on this date, and aren't used yet in this service
     let candidates = state.members.filter(
-      m => m.active && m.skills.includes(role.id) && !isMemberBlockedOnDate(m, schedule.date) && !usedInThisSchedule.has(m.id)
+      m => m.active && m.skills.includes(role.id) && !isMemberBlockedOnDate(m, schedule.date) && !getMemberSchedulingConflict(m.id, schedule) && !usedInThisSchedule.has(m.id)
     );
 
     if (candidates.length === 0) {
@@ -8800,6 +8811,9 @@ function renderSelectedScheduleDetail(sched, isDirector, totalPositions, filledP
         }).join('');
       })()}
       </div>
+
+      <!-- Hub Operacional do Culto: Conflitos, Reservas Standby (1 Clique), Mural de Avisos e Turnos (Montagem -> Culto -> Desmontagem) -->
+      ${renderScheduleOperationsHub(sched, isDirector)}
     </div>
   `;
 }
@@ -13571,6 +13585,7 @@ function renderSkalaSidebarContent() {
           <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Cadastros</div>
           ${canManage ? navItem('members', 'Voluntários', 'users', { count: totalMembers }) : ''}
           ${navItem('roles', 'Funções & Estações', 'layers', { count: state.roles.length })}
+          ${navItem('equipments', 'Equipamentos & Cautela', 'package', { count: (state.equipments || []).length, iconColor: 'text-amber-400' })}
           ${navItem('my_area', 'Meu Perfil & Credencial', 'smartphone')}
         </div>
 
@@ -13638,6 +13653,7 @@ function renderSkalaTopBar() {
     content_studio: 'Conteúdo, Organograma & Storyboard',
     members: 'Gerenciamento de Voluntários',
     roles: 'Estações & Funções da Mídia',
+    equipments: 'Equipamentos & Cautela de Patrimônio',
     my_area: 'Meu Perfil & Credencial Digital',
     reports: 'Relatórios Oficiais & Lista da Cantina',
     system_settings: 'Configurações do Sistema (Desenvolvedor)'
@@ -13763,6 +13779,8 @@ function renderApp() {
     mainContent = renderMembersTab();
   } else if (state.activeTab === 'roles') {
     mainContent = renderRolesTab();
+  } else if (state.activeTab === 'equipments') {
+    mainContent = renderEquipmentsTab();
   } else if (state.activeTab === 'content_studio') {
     mainContent = renderContentAndStoryboardTab();
   } else if (state.activeTab === 'attendance') {
@@ -13950,7 +13968,8 @@ function renderQuickSearchResults(rawQuery = '') {
     { id: 'schedules', label: 'Escalas & Histórico', sub: 'Cultos ativos e histórico', icon: 'calendar-check-2' },
     ...(canManage ? [{ id: 'members', label: 'Voluntários', sub: 'Equipe, credenciais e avaliações', icon: 'users' }] : []),
     { id: 'roles', label: 'Funções & Estações', sub: 'Estrutura operacional da mídia', icon: 'layers' },
-    { id: 'content_studio', label: 'Conteúdo & Storyboard', sub: 'Mapa de Conteúdo Kanban + Roteiro de Culto', icon: 'clapperboard' },
+    { id: 'equipments', label: 'Equipamentos & Cautela', sub: 'Patrimônio, retiradas e devoluções', icon: 'package' },
+    { id: 'content_studio', label: 'Conteúdo & Storyboard', sub: 'Logística de Conteúdo, Organograma, Trello e Storyboard', icon: 'clapperboard' },
     { id: 'attendance', label: 'Frequência & QR', sub: 'Presenças em tempo real e scanner', icon: 'qr-code' },
     ...(canManage ? [{ id: 'reports', label: 'Relatórios & Cantina', sub: 'PDFs e listas oficiais', icon: 'file-spreadsheet' }] : []),
     { id: 'my_area', label: 'Meu Perfil & Credencial', sub: 'Minhas escalas e QR pessoal', icon: 'smartphone' },
@@ -14075,6 +14094,8 @@ document.addEventListener('keydown', (e) => {
     closeLogisticsCardModal();
     closeOrgNodeModal();
     closeTrelloCardModal();
+    closeEquipmentModal();
+    closeEquipmentCheckoutModal();
   }
 });
 
