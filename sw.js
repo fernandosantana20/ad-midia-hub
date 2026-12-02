@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v61-historico-escalas-mapa-conteudo-mieadi';
+const CACHE_NAME = 'ad-midia-hub-cache-v62-cards-compactos-mieadi-voluntarios-funcoes';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
