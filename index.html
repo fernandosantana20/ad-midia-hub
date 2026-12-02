@@ -1691,7 +1691,317 @@
     </div>
   </div>
 
+  <!-- MODAL: CRIAR / EDITAR CARD DE LOGÍSTICA DE CONTEÚDO (MODELO PDF 2) -->
+  <div id="modal-logistics-card" onclick="if(event.target === this) closeLogisticsCardModal()" class="hidden fixed inset-0 z-[85] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+    <div class="glass-panel rounded-3xl max-w-2xl w-full p-5 sm:p-6 border border-purple-500/40 shadow-2xl animate-view space-y-4 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-purple-500/15 border border-purple-500/35 flex items-center justify-center text-purple-300">
+            <i data-lucide="clapperboard" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 id="logistics-card-modal-title" class="text-base font-display font-extrabold text-white">Novo Card — Logística de Conteúdo</h3>
+            <p class="text-[11px] text-slate-400">Edite formato, roteiro, links de referência (YouTube / Instagram / TikTok) e responsáveis</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeLogisticsCardModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <form onsubmit="handleSaveLogisticsCard(event)" class="space-y-3.5">
+        <input id="log-card-id" type="hidden" />
+        <input id="log-card-event-id" type="hidden" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Bloco / Fase do Evento *</label>
+            <input
+              id="log-card-phase"
+              type="text"
+              required
+              list="logistics-phases-datalist"
+              placeholder="Ex: 1. DUMP DE START"
+              class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-purple-400" />
+            <datalist id="logistics-phases-datalist">
+              <option value="1. DUMP DE START"></option>
+              <option value="2. ORGANIZAÇÃO EQUIPES"></option>
+              <option value="3. CHECK-IN - CREDENCIAMENTO"></option>
+              <option value="4. CERIMÔNIA DE ABERTURA"></option>
+              <option value="5. LITURGIA E MINISTRAÇÃO"></option>
+              <option value="6. FINAL E CONSIDERAÇÕES"></option>
+            </datalist>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Título do Card *</label>
+            <input
+              id="log-card-title"
+              type="text"
+              required
+              placeholder="Ex: TIME-LAPSE / ASMR DAS EQUIPES / RESUMO"
+              class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-purple-400" />
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Formato Principal</label>
+            <select id="log-card-format" class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none">
+              <option value="STORIES">📱 STORIES</option>
+              <option value="REELS">🎬 REELS</option>
+              <option value="CARROSSEL">🖼️ CARROSSEL</option>
+              <option value="ARTE">🎨 ARTE</option>
+              <option value="MOTION">⚡ MOTION</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Desdobramento (Badge)</label>
+            <select id="log-card-convert" class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none">
+              <option value="">Nenhum</option>
+              <option value="VIRAR REELS">🔥 VIRAR REELS</option>
+              <option value="VIRAR CARROSSEL">🖼️ VIRAR CARROSSEL</option>
+              <option value="VIRAR REELS + CARROSSEL">🚀 VIRAR REELS + CARROSSEL</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Pilar / Objetivo</label>
+            <select id="log-card-pillar" class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none">
+              <option value="Consciência">Consciência</option>
+              <option value="Engajamento">Engajamento</option>
+              <option value="Pertencimento">Pertencimento</option>
+              <option value="Consciência + Engajamento">Consciência + Engajamento</option>
+              <option value="Engajamento + Pertencimento">Engajamento + Pertencimento</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Descrição / Roteiro Visual</label>
+          <textarea
+            id="log-card-desc"
+            rows="2"
+            placeholder="Ex: Pessoas chegando, preenchendo os bancos, entrando no templo..."
+            class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white focus:outline-none focus:border-purple-400"></textarea>
+        </div>
+
+        <!-- Links de Referência (YouTube, Instagram, TikTok, Drive/Canva) -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 rounded-2xl bg-slate-950/70 border border-slate-800">
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-cyan-300 mb-1">🔗 Link Referência 1 (YouTube / Instagram / TikTok)</label>
+            <input
+              id="log-card-ref1"
+              type="url"
+              placeholder="https://youtube.com/... ou instagram.com/... ou tiktok.com/..."
+              class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400" />
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-cyan-300 mb-1">🔗 Link Referência 2 (Opcional)</label>
+            <input
+              id="log-card-ref2"
+              type="url"
+              placeholder="https://tiktok.com/... ou https://instagram.com/..."
+              class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-400" />
+          </div>
+        </div>
+
+        <!-- Responsáveis por Etapa (Exatamente como no PDF 2) -->
+        <div class="p-3 rounded-2xl bg-blue-950/25 border border-blue-500/25 space-y-2.5">
+          <div class="text-[10px] font-bold uppercase tracking-wider text-blue-300">👥 Equipe Responsável por Etapa (Nomes Editáveis)</div>
+          <div class="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Coord. / Supervisor</label>
+              <input id="log-card-coord" type="text" placeholder="Ex: Samuel / LH" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Part. (Jornalista)</label>
+              <input id="log-card-part" type="text" placeholder="Ex: Mônica / Wellington" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Captação</label>
+              <input id="log-card-captacao" type="text" placeholder="Ex: 4K / Lilia / Cibele" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Edição</label>
+              <input id="log-card-edicao" type="text" placeholder="Ex: Vitória / Rebeca" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Design (Opcional)</label>
+              <input id="log-card-design" type="text" placeholder="Ex: Alexandre / Isack" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+            <div>
+              <label class="block text-[10px] text-slate-400 mb-0.5">Publicação</label>
+              <input id="log-card-publicacao" type="text" placeholder="Ex: Ingride / Deborah" class="w-full bg-slate-900 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-white" />
+            </div>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Alerta / Aviso Especial (Opcional)</label>
+            <input
+              id="log-card-alert"
+              type="text"
+              list="logistics-alerts-datalist"
+              placeholder="Ex: ENVOLVE OUTRA EQUIPE / ENVOLVE JORNALISTA"
+              class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none" />
+            <datalist id="logistics-alerts-datalist">
+              <option value="ENVOLVE OUTRA EQUIPE"></option>
+              <option value="ENVOLVE JORNALISTA"></option>
+              <option value="ENVOLVE DESIGNERS"></option>
+              <option value="ENVOLVE FOTOGRAFIA"></option>
+              <option value="PEDIR MÁSCARA COM O NOME"></option>
+            </datalist>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Quantidade (Opcional)</label>
+            <input
+              id="log-card-qty"
+              type="text"
+              placeholder="Ex: 3 entrevistas / 1 und"
+              class="w-full bg-slate-900/90 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white focus:outline-none" />
+          </div>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+          <button type="button" onclick="closeLogisticsCardModal()" class="no-btn-scale px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold hover:bg-slate-700">Cancelar</button>
+          <button type="submit" class="no-btn-scale px-5 py-2 rounded-xl bg-purple-600 hover:bg-purple-500 text-white text-xs font-extrabold shadow-sm transition">Salvar Card</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CRIAR / EDITAR BLOCO DO ORGANOGRAMA DA EQUIPE (MODELO PDF 1) -->
+  <div id="modal-org-node" onclick="if(event.target === this) closeOrgNodeModal()" class="hidden fixed inset-0 z-[85] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+    <div class="glass-panel rounded-3xl max-w-lg w-full p-5 sm:p-6 border border-cyan-500/40 shadow-2xl animate-view space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center text-cyan-300">
+            <i data-lucide="network" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 id="org-node-modal-title" class="text-base font-display font-extrabold text-white">Editar Bloco do Organograma</h3>
+            <p class="text-[11px] text-slate-400">Personalize nível hierárquico, função e nomes da equipe</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeOrgNodeModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <form onsubmit="handleSaveOrgNode(event)" class="space-y-3.5">
+        <input id="org-node-id" type="hidden" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Nível Hierárquico *</label>
+            <select id="org-node-level" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              <option value="estrategico">🟡 Estratégico (Líder e Diretores)</option>
+              <option value="tatico">🟢 Tático (Coordenadores)</option>
+              <option value="operacional">🔵 Operacional (Equipe de Campo)</option>
+              <option value="apoio">🟣 Apoio / Transmissão & Logística</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Cor do Bloco</label>
+            <select id="org-node-color" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              <option value="amber">🟡 Dourado / Amarelo</option>
+              <option value="teal">🟢 Turquesa / Verde-Água</option>
+              <option value="blue">🔵 Azul Royal</option>
+              <option value="rose">🔴 Vinho / Coral</option>
+              <option value="purple">🟣 Roxo / Logística</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Função / Cargo (Subtítulo) *</label>
+          <input id="org-node-role" type="text" required placeholder="Ex: Coord. de Vídeo / Storiemakers de Campo / Designers" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white" />
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Nomes / Integrantes (1 por linha) *</label>
+          <textarea id="org-node-people" rows="4" required placeholder="Digite os nomes, um por linha..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white"></textarea>
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+          <button type="button" onclick="closeOrgNodeModal()" class="no-btn-scale px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Cancelar</button>
+          <button type="submit" class="no-btn-scale px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold">Salvar Bloco</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- MODAL: CRIAR / EDITAR CARD DA LOGÍSTICA TRELLO (REELS / CARROSSEL — PDF 1) -->
+  <div id="modal-trello-card" onclick="if(event.target === this) closeTrelloCardModal()" class="hidden fixed inset-0 z-[85] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+    <div class="glass-panel rounded-3xl max-w-lg w-full p-5 sm:p-6 border border-amber-500/40 shadow-2xl animate-view space-y-4">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/15 border border-amber-500/35 flex items-center justify-center text-amber-400">
+            <i data-lucide="kanban" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 id="trello-card-modal-title" class="text-base font-display font-extrabold text-white">Novo Card — Logística Trello</h3>
+            <p class="text-[11px] text-slate-400">Quadro de fluxo REELS ou CARROSSEL com link de referência</p>
+          </div>
+        </div>
+        <button type="button" onclick="closeTrelloCardModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <form onsubmit="handleSaveTrelloCard(event)" class="space-y-3.5">
+        <input id="trello-card-id" type="hidden" />
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Quadro *</label>
+            <select id="trello-card-board" onchange="syncTrelloColumnOptions()" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              <option value="reels">🟠 REELS (6 etapas)</option>
+              <option value="carrossel">🔵 CARROSSEL (9 etapas)</option>
+            </select>
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Etapa / Coluna *</label>
+            <select id="trello-card-col" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"></select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Título do Card *</label>
+          <input id="trello-card-title" type="text" required placeholder="Ex: Corte Ministração - Pr. Romeu / CRS Recap do Dia" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white" />
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Responsável</label>
+            <input id="trello-card-owner" type="text" placeholder="Ex: Fernando / Isack / Gaby" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white" />
+          </div>
+          <div>
+            <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300 mb-1">Etiqueta de Cor</label>
+            <select id="trello-card-tag" class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              <option value="emerald">🟢 Verde</option>
+              <option value="amber">🟡 Amarelo</option>
+              <option value="fuchsia">🟣 Magenta</option>
+              <option value="cyan">🔵 Azul Ciano</option>
+              <option value="rose">🔴 Vermelho</option>
+            </select>
+          </div>
+        </div>
+
+        <div>
+          <label class="block text-[11px] font-bold uppercase tracking-wider text-cyan-300 mb-1">🔗 Link Referência (YouTube / Instagram / TikTok / Drive)</label>
+          <input id="trello-card-ref" type="url" placeholder="https://youtube.com/... ou instagram.com/... ou tiktok.com/..." class="w-full bg-slate-900 border border-slate-700 rounded-xl px-3.5 py-2 text-xs text-white" />
+        </div>
+
+        <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+          <button type="button" onclick="closeTrelloCardModal()" class="no-btn-scale px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Cancelar</button>
+          <button type="submit" class="no-btn-scale px-5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 text-xs font-extrabold">Salvar Card</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script src="./data.js"></script>
+  <script src="./content-studio.js"></script>
   <script src="./app.js"></script>
 </body>
 </html>

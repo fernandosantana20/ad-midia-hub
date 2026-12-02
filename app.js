@@ -12,7 +12,8 @@ const STORAGE_KEYS = {
   XP_RESET_DONE: 'ad_midia_xp_reset_v9',
   THEME: 'ad_midia_theme',
   SYSTEM_CONFIG: 'ad_midia_system_config_v1',
-  CONTENT_MAP: 'ad_midia_content_map_v1'
+  CONTENT_MAP: 'ad_midia_content_map_v1',
+  CONTENT_STUDIO: 'ad_midia_content_studio_v1'
 };
 
 const DEFAULT_SYSTEM_CONFIG = {
@@ -107,11 +108,13 @@ const state = {
   roleCategoryFilter: 'all',
   roleViewMode: 'grid', // 'grid' | 'list'
   roleExpandedIds: {},
-  contentTab: 'map', // 'map' | 'storyboard'
+  contentTab: 'logistics', // 'logistics' | 'org_trello' | 'map' | 'storyboard'
   contentViewMode: 'grid', // 'grid' | 'kanban'
   contentScheduleFilter: 'all',
   contentSearch: '',
   contentStatusFilter: 'all',
+  selectedLogisticsEventId: 'evt_abertura',
+  contentStudio: null,
   cloudVersion: 0,
   cloudAuditLog: [],
   cloudSyncStatus: 'syncing', // 'synced' | 'syncing' | 'local'
@@ -401,6 +404,9 @@ async function syncFromCloud(silent = false) {
         if (Array.isArray(cloudData.members) && cloudData.members.length > 0) state.members = cloudData.members;
         if (Array.isArray(cloudData.schedules)) state.schedules = cloudData.schedules;
         if (Array.isArray(cloudData.contentMap)) state.contentMap = cloudData.contentMap;
+        if (cloudData.contentStudio && typeof cloudData.contentStudio === 'object') {
+          state.contentStudio = mergeContentStudio(cloudData.contentStudio);
+        }
         if (typeof cloudData.version === 'number') state.cloudVersion = cloudData.version;
         if (Array.isArray(cloudData.auditLog)) state.cloudAuditLog = cloudData.auditLog;
         if (cloudData.systemConfig && typeof cloudData.systemConfig === 'object') {
@@ -444,6 +450,7 @@ async function pushToCloud(forceOverwrite = false) {
     members: state.members,
     schedules: state.schedules,
     contentMap: Array.isArray(state.contentMap) ? state.contentMap : [],
+    contentStudio: getContentStudio(),
     systemConfig: getSystemConfig(),
     updatedAt: nowIso,
     updatedBy: actorLabel
@@ -876,12 +883,14 @@ function loadData() {
     const savedMembers = localStorage.getItem(STORAGE_KEYS.MEMBERS);
     const savedSchedules = localStorage.getItem(STORAGE_KEYS.SCHEDULES);
     const savedContentMap = localStorage.getItem(STORAGE_KEYS.CONTENT_MAP);
+    const savedContentStudio = localStorage.getItem(STORAGE_KEYS.CONTENT_STUDIO);
     const savedSystemConfig = localStorage.getItem(STORAGE_KEYS.SYSTEM_CONFIG);
 
     state.roles = savedRoles ? JSON.parse(savedRoles) : [...window.MEDIA_ROLES];
     state.members = savedMembers ? JSON.parse(savedMembers) : [...window.INITIAL_MEMBERS];
     state.schedules = savedSchedules ? JSON.parse(savedSchedules) : [...window.INITIAL_SCHEDULES];
     state.contentMap = savedContentMap ? JSON.parse(savedContentMap) : [];
+    state.contentStudio = savedContentStudio ? mergeContentStudio(JSON.parse(savedContentStudio)) : mergeContentStudio(null);
     state.systemConfig = savedSystemConfig ? mergeSystemConfig(JSON.parse(savedSystemConfig)) : mergeSystemConfig(null);
 
     if (!localStorage.getItem(STORAGE_KEYS.THEME) && state.systemConfig.defaultTheme) {
@@ -905,6 +914,7 @@ function saveLocalCacheOnly() {
   localStorage.setItem(STORAGE_KEYS.MEMBERS, JSON.stringify(state.members));
   localStorage.setItem(STORAGE_KEYS.SCHEDULES, JSON.stringify(state.schedules));
   localStorage.setItem(STORAGE_KEYS.CONTENT_MAP, JSON.stringify(Array.isArray(state.contentMap) ? state.contentMap : []));
+  localStorage.setItem(STORAGE_KEYS.CONTENT_STUDIO, JSON.stringify(getContentStudio()));
   localStorage.setItem(STORAGE_KEYS.SYSTEM_CONFIG, JSON.stringify(getSystemConfig()));
   localStorage.setItem(STORAGE_KEYS.MODE, state.mode);
   localStorage.setItem(STORAGE_KEYS.ACTIVE_MEMBER, state.activeMemberId);
@@ -12821,7 +12831,8 @@ function renderDashboardTab() {
 // ============================================================================
 
 function setContentTab(tab) {
-  state.contentTab = tab === 'storyboard' ? 'storyboard' : 'map';
+  const allowed = ['logistics', 'org_trello', 'map', 'storyboard'];
+  state.contentTab = allowed.includes(tab) ? tab : 'logistics';
   renderApp();
 }
 
@@ -13125,16 +13136,7 @@ function renderContentAndStoryboardTab() {
           </div>
           <h3 class="${compact ? 'text-xs' : 'text-sm'} font-display font-bold text-white leading-snug">${escapeHTML(item.title)}</h3>
           ${item.notes ? `<p class="text-[11px] text-slate-300 leading-relaxed whitespace-pre-line ${compact ? 'line-clamp-3' : ''}">${escapeHTML(item.notes)}</p>` : ''}
-          ${item.link ? `
-            <a
-              href="${escapeHTML(item.link)}"
-              target="_blank"
-              rel="noopener noreferrer"
-              class="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline">
-              <i data-lucide="external-link" class="w-3 h-3"></i>
-              <span>Abrir arquivo (Drive / Canva)</span>
-            </a>
-          ` : ''}
+          ${item.link ? `<div>${renderRefLinkBadge(item.link)}</div>` : ''}
         </div>
 
         <div class="space-y-2 pt-2 border-t border-slate-800/80">
@@ -13194,22 +13196,38 @@ function renderContentAndStoryboardTab() {
           </div>
 
           <div class="flex flex-wrap items-center gap-2 shrink-0">
-            <div class="inline-flex p-1 rounded-xl bg-slate-900/90 border border-slate-800">
+            <div class="inline-flex flex-wrap p-1 rounded-xl bg-slate-900/90 border border-slate-800 gap-1">
+              <button
+                type="button"
+                onclick="setContentTab('logistics')"
+                class="no-btn-scale px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  subTab === 'logistics' ? 'bg-purple-600 text-white shadow' : 'text-slate-400 hover:text-white'
+                }">
+                🎬 Logística de Conteúdo
+              </button>
+              <button
+                type="button"
+                onclick="setContentTab('org_trello')"
+                class="no-btn-scale px-3 py-1.5 rounded-lg text-xs font-bold transition ${
+                  subTab === 'org_trello' ? 'bg-orange-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
+                }">
+                🏗️ Organograma &amp; Trello
+              </button>
               <button
                 type="button"
                 onclick="setContentTab('map')"
                 class="no-btn-scale px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                  subTab === 'map' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                  subTab === 'map' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
                 }">
-                📋 Mapa (${items.length})
+                📋 Pautas (${items.length})
               </button>
               <button
                 type="button"
                 onclick="setContentTab('storyboard')"
                 class="no-btn-scale px-3 py-1.5 rounded-lg text-xs font-bold transition ${
-                  subTab === 'storyboard' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+                  subTab === 'storyboard' ? 'bg-amber-500 text-slate-950 shadow' : 'text-slate-400 hover:text-white'
                 }">
-                🎬 Storyboard
+                🎥 Storyboard Culto
               </button>
             </div>
 
@@ -13246,7 +13264,7 @@ function renderContentAndStoryboardTab() {
         </div>
       </div>
 
-      ${subTab === 'map' ? `
+      ${subTab === 'logistics' ? renderLogisticsBoardSubTab(canManage) : subTab === 'org_trello' ? renderOrgAndTrelloSubTab(canManage) : subTab === 'map' ? `
         <!-- 4 KPI Cards do Mapa de Conteúdo (Estilo MIEADI) -->
         <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
           ${[
@@ -13734,6 +13752,9 @@ document.addEventListener('keydown', (e) => {
     closeQuickSearchModal();
     closeDevXpModal();
     closeDeleteMemberConfirmModal();
+    closeLogisticsCardModal();
+    closeOrgNodeModal();
+    closeTrelloCardModal();
   }
 });
 

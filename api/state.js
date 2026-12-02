@@ -328,6 +328,7 @@ export default async function handler(req, res) {
         members: body.members,
         schedules: Array.isArray(body.schedules) ? body.schedules : [],
         contentMap: Array.isArray(body.contentMap) ? body.contentMap : [],
+        contentStudio: body.contentStudio && typeof body.contentStudio === 'object' ? body.contentStudio : undefined,
         systemConfig: body.systemConfig && typeof body.systemConfig === 'object' ? body.systemConfig : undefined,
         auditLog: nextAudit,
         updatedAt: nowIso,

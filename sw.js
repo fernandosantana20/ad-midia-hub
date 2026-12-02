@@ -2,12 +2,13 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v69-senha-exclusao-voluntario';
+const CACHE_NAME = 'ad-midia-hub-cache-v70-conteudo-modelos-pdf-editaveis';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
   './styles.css',
   './data.js',
+  './content-studio.js',
   './app.js',
   './manifest.json',
   './icons/icon-192.png',
