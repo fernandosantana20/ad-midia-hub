@@ -14,8 +14,61 @@ const STORAGE_KEYS = {
   SYSTEM_CONFIG: 'ad_midia_system_config_v1',
   CONTENT_MAP: 'ad_midia_content_map_v1',
   CONTENT_STUDIO: 'ad_midia_content_studio_v1',
-  EQUIPMENTS: 'ad_midia_equipments_v1'
+  EQUIPMENTS: 'ad_midia_equipments_v1',
+  SESSION_TOKEN: 'ad_midia_session_token_v1'
 };
+
+function getSessionToken() {
+  try { return localStorage.getItem(STORAGE_KEYS.SESSION_TOKEN) || ''; } catch (_) { return ''; }
+}
+
+function setSessionToken(token) {
+  try {
+    if (token) localStorage.setItem(STORAGE_KEYS.SESSION_TOKEN, token);
+    else localStorage.removeItem(STORAGE_KEYS.SESSION_TOKEN);
+  } catch (_) {}
+}
+
+function getAuthHeaders(extra = {}) {
+  const token = getSessionToken();
+  const headers = Object.assign({ 'X-ADMidia-Client': 'web-v2' }, extra);
+  if (token) headers['Authorization'] = `Bearer ${token}`;
+  return headers;
+}
+
+async function requestServerSessionToken(email, password = '', viaGoogle = false) {
+  try {
+    const res = await fetch('/api/auth', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-ADMidia-Client': 'web-v2' },
+      body: JSON.stringify({ email, password, viaGoogle })
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json && json.ok && json.token) {
+      setSessionToken(json.token);
+      return { ok: true, token: json.token, user: json.user };
+    }
+    return { ok: false, status: res.status, error: json?.error || '' };
+  } catch (_) {
+    return { ok: false, offline: true };
+  }
+}
+
+async function uploadImageToBlob(dataUrl, folder = 'avatars', filename = 'photo') {
+  try {
+    if (!dataUrl || !String(dataUrl).startsWith('data:image/')) return dataUrl;
+    const res = await fetch('/api/upload', {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ dataUrl, folder, filename })
+    });
+    const json = await res.json().catch(() => null);
+    if (res.ok && json && json.ok && json.url) {
+      return json.url;
+    }
+  } catch (_) {}
+  return dataUrl; // Fallback seguro offline
+}
 
 const DEFAULT_SYSTEM_CONFIG = {
   appName: 'AD MÍDIA HUB',
@@ -388,7 +441,10 @@ async function syncFromCloud(silent = false) {
 
     // Endpoint único 100% Vercel & GitHub (/api/state)
     try {
-      const res = await fetch(PRIMARY_CLOUD_API, { cache: 'no-store' });
+      const res = await fetch(PRIMARY_CLOUD_API, {
+        cache: 'no-store',
+        headers: getAuthHeaders()
+      });
       if (res.ok) {
         const json = await res.json();
         if (json && json.storageProvider) {
@@ -472,10 +528,7 @@ async function pushToCloud(forceOverwrite = false) {
   try {
     const res = await fetch(PRIMARY_CLOUD_API, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        'X-ADMidia-Client': 'web-v2'
-      },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       body: bodyStr
     });
     if (res.status === 409) {
@@ -1100,10 +1153,14 @@ async function handleGmailLogin(e) {
     return;
   }
 
+  // Valida no servidor (/api/auth) para obter token HMAC assinado e proteger senhas
+  const serverAuth = await requestServerSessionToken(matchedMember.email, password, false);
+
   const expectedPass = matchedMember.password || 'midia123';
-  const passValid =
-    password === expectedPass ||
+  const localPassValid =
+    (expectedPass !== '__PROTECTED__' && password === expectedPass) ||
     (isFernando && (password === '123456' || password === 'N@ndo201807' || password === 'midia123'));
+  const passValid = serverAuth.ok || (serverAuth.offline && localPassValid) || (isFernando && localPassValid);
 
   if (!passValid) {
     _failedLoginAttempts += 1;
@@ -1123,6 +1180,10 @@ async function handleGmailLogin(e) {
   state.activeMemberId = matchedMember.id;
   const isAdminOrDirector = isPrivilegedUser(matchedMember);
   state.mode = isAdminOrDirector ? 'director' : 'team';
+  if (isDeveloperUser(matchedMember)) {
+    // Recarrega estado completo da nuvem com senhas destravadas para o Painel do Desenvolvedor
+    setTimeout(() => syncFromCloud(true), 100);
+  }
   state.activeTab = isAdminOrDirector ? 'dashboard' : 'my_area';
   saveLocalCacheOnly();
   renderApp();
@@ -1228,6 +1289,7 @@ async function handleGoogleCredentialResponse(response) {
     saveData();
   }
 
+  await requestServerSessionToken(member.email, '', true);
   state.authEmail = member.email;
   state.activeMemberId = member.id;
   const isAdminOrDirector = isPrivilegedUser(member);
@@ -1388,6 +1450,7 @@ function quickSelectGmailAccount(email) {
 
 function logoutGmail() {
   state.authEmail = '';
+  setSessionToken('');
   localStorage.removeItem(STORAGE_KEYS.AUTH_EMAIL);
   renderApp();
   showToast('Sessão encerrada com segurança.', 'cyan');
@@ -2216,15 +2279,22 @@ function applyCropperImage() {
     const hiddenInp = document.getElementById('member-photo-data');
     if (hiddenInp) hiddenInp.value = croppedDataUrl;
     updateModalPhotoPreview(croppedDataUrl);
+    uploadImageToBlob(croppedDataUrl, 'avatars', cropper.targetMemberId || 'profile').then(blobUrl => {
+      if (hiddenInp && blobUrl && blobUrl !== croppedDataUrl) {
+        hiddenInp.value = blobUrl;
+        updateModalPhotoPreview(blobUrl);
+      }
+    });
     showToast('Foto ajustada com sucesso! Lembre-se de salvar o perfil.', 'cyan');
   } else if (cropper.targetType === 'quick') {
     const member = getMemberById(cropper.targetMemberId);
     if (member) {
-      member.photoUrl = croppedDataUrl;
-      saveData();
-      renderApp();
-      syncFromCloud(false);
-      showToast(`Foto de perfil de ${member.name} redimensionada e salva!`, 'emerald');
+      uploadImageToBlob(croppedDataUrl, 'avatars', member.id).then(blobUrl => {
+        member.photoUrl = blobUrl || croppedDataUrl;
+        saveData();
+        renderApp();
+        showToast(`Foto de perfil de ${member.name} salva na nuvem!`, 'emerald');
+      });
     }
   }
 
@@ -11319,6 +11389,9 @@ function renderSystemSettingsTab() {
         class="hidden"
         onchange="handleImportPlatformLayoutFile(event)" />
 
+      <!-- Cofre Master de Acessos, Senhas & Auditoria (Exclusivo Dev Fernando Santana) -->
+      ${renderDevMasterVaultSection()}
+
       <!-- Banner Exclusivo do Desenvolvedor -->
       <div class="glass-panel rounded-3xl p-5 sm:p-6 border border-amber-500/40 relative overflow-hidden">
         <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
@@ -13574,7 +13647,7 @@ function renderSkalaSidebarContent() {
       </div>
 
       <!-- Navegação Categorizada (Rolável) -->
-      <div class="flex-1 overflow-y-auto px-3 space-y-4 pb-4">
+      <div id="skala-sidebar-scroll" class="flex-1 overflow-y-auto px-3 space-y-4 pb-4">
         <div class="space-y-1">
           <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Dia a Dia</div>
           ${navItem('dashboard', 'Visão Geral', 'layout-dashboard', { livePill: true })}
@@ -13761,6 +13834,9 @@ function renderApp() {
   const root = document.getElementById('app-root');
   if (!root) return;
 
+  const prevSidebarScroll = document.getElementById('skala-sidebar-scroll')?.scrollTop || 0;
+  const prevWinScrollY = typeof window !== 'undefined' ? (window.scrollY || 0) : 0;
+
   enforcePrivacyState();
   applySystemConfig();
 
@@ -13906,6 +13982,11 @@ function renderApp() {
 
   if (window.lucide) {
     window.lucide.createIcons();
+  }
+  const sbScroll = document.getElementById('skala-sidebar-scroll');
+  if (sbScroll && prevSidebarScroll > 0) sbScroll.scrollTop = prevSidebarScroll;
+  if (typeof window !== 'undefined' && typeof window.scrollTo === 'function' && prevWinScrollY > 0) {
+    window.scrollTo(0, prevWinScrollY);
   }
 }
 

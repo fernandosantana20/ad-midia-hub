@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v73-central-8-relatorios-executivos';
+const CACHE_NAME = 'ad-midia-hub-cache-v74-seguranca-hmac-upload-blob-cofre-dev';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

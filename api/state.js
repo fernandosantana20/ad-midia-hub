@@ -10,6 +10,44 @@
 
 import { promises as fs } from 'node:fs';
 import { put, get } from '@vercel/blob';
+import { verifySessionToken } from './auth.js';
+
+const PASSWORD_MASK = '__PROTECTED__';
+
+function getSessionFromReq(req) {
+  const auth = String(req.headers?.authorization || '').trim();
+  if (!auth.toLowerCase().startsWith('bearer ')) return null;
+  return verifySessionToken(auth.slice(7).trim());
+}
+
+function sanitizeStateForClient(data, session) {
+  if (!data || typeof data !== 'object') return data;
+  // Desenvolvedor (Fernando Santana) tem visão total incluindo senhas para gestão e recuperação de acesso
+  if (session && session.roleType === 'developer') {
+    return data;
+  }
+  const cloned = Object.assign({}, data);
+  if (Array.isArray(data.members)) {
+    cloned.members = data.members.map(m => Object.assign({}, m, { password: PASSWORD_MASK }));
+  }
+  return cloned;
+}
+
+function restoreProtectedPasswords(incomingMembers, currentMembers) {
+  const prevById = new Map();
+  (currentMembers || []).forEach(m => {
+    if (m && m.id) prevById.set(m.id, m.password);
+  });
+  return (incomingMembers || []).map(m => {
+    if (!m || typeof m !== 'object') return m;
+    const rawPwd = String(m.password || '').trim();
+    if (!rawPwd || rawPwd === PASSWORD_MASK) {
+      const existingPwd = prevById.get(m.id);
+      return Object.assign({}, m, { password: existingPwd || 'midia123' });
+    }
+    return m;
+  });
+}
 
 const REDIS_KEY = 'ad_midia_hub_cloud_state_v1';
 const BLOB_PATHNAME = 'ad-midia-hub-state.json';
@@ -210,6 +248,7 @@ export default async function handler(req, res) {
   const hasBlobToken = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
   const redisCfg = getRedisConfig();
   const ghCfg = getGitHubConfig();
+  const session = getSessionFromReq(req);
 
   // 1. GET: Ler estado da nuvem (100% Vercel / GitHub)
   if (req.method === 'GET') {
@@ -218,8 +257,9 @@ export default async function handler(req, res) {
         const data = await readFromVercelBlob();
         return res.status(200).json({
           ok: Boolean(data),
-          data: data || null,
+          data: sanitizeStateForClient(data, session) || null,
           storageProvider: 'vercel-blob-private',
+          passwordsVisible: Boolean(session && session.roleType === 'developer'),
           serverTime: new Date().toISOString()
         });
       }
@@ -228,8 +268,9 @@ export default async function handler(req, res) {
         const data = await readFromRedis(redisCfg);
         return res.status(200).json({
           ok: Boolean(data),
-          data: data || null,
+          data: sanitizeStateForClient(data, session) || null,
           storageProvider: 'vercel-upstash-redis',
+          passwordsVisible: Boolean(session && session.roleType === 'developer'),
           serverTime: new Date().toISOString()
         });
       }
@@ -238,8 +279,9 @@ export default async function handler(req, res) {
         const data = await readFromGitHub(ghCfg);
         return res.status(200).json({
           ok: Boolean(data),
-          data: data || null,
+          data: sanitizeStateForClient(data, session) || null,
           storageProvider: 'github-cloud',
+          passwordsVisible: Boolean(session && session.roleType === 'developer'),
           serverTime: new Date().toISOString()
         });
       }
@@ -247,8 +289,9 @@ export default async function handler(req, res) {
       const tmpData = await readFromTmp();
       return res.status(200).json({
         ok: Boolean(tmpData),
-        data: tmpData || null,
+        data: sanitizeStateForClient(tmpData, session) || null,
         storageProvider: 'vercel-ephemeral',
+        passwordsVisible: Boolean(session && session.roleType === 'developer'),
         serverTime: new Date().toISOString()
       });
     } catch (err) {
@@ -322,10 +365,12 @@ export default async function handler(req, res) {
         ...prevAudit
       ].slice(0, 30);
 
+      const safeMembers = restoreProtectedPasswords(body.members, currentState?.members || []);
+
       const payloadToSave = {
         version: nextVersion,
         roles: body.roles,
-        members: body.members,
+        members: safeMembers,
         schedules: Array.isArray(body.schedules) ? body.schedules : [],
         contentMap: Array.isArray(body.contentMap) ? body.contentMap : [],
         contentStudio: body.contentStudio && typeof body.contentStudio === 'object' ? body.contentStudio : undefined,

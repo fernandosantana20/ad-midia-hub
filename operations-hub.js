@@ -841,3 +841,210 @@ function renderScheduleOperationsHub(sched, isDirector) {
     </div>
   `;
 }
+
+// ============================================================================
+// COFRE MASTER DO DESENVOLVEDOR (SENHAS, PERMISSÕES, AUDITORIA & SAÚDE)
+// ============================================================================
+
+function setDevVaultSearch(val) {
+  state.devVaultSearch = val || '';
+  renderApp();
+  const inp = document.getElementById('dev-vault-search');
+  if (inp) {
+    inp.focus();
+    try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
+  }
+}
+
+function devChangeMemberPassword(memberId, presetPassword = null) {
+  if (!isDeveloperUser(getLoggedInUser())) {
+    showToast('Acesso restrito ao Desenvolvedor Fernando Santana.', 'rose');
+    return;
+  }
+  const member = getMemberById(memberId);
+  if (!member) return;
+  const nextPwd = presetPassword !== null
+    ? presetPassword
+    : prompt(`Nova senha para ${member.name} (${member.email}):`, member.password === '__PROTECTED__' ? '' : (member.password || 'midia123'));
+  if (!nextPwd || !String(nextPwd).trim()) return;
+  member.password = String(nextPwd).trim();
+  saveData();
+  renderApp();
+  showToast(`🔑 Senha de ${member.name} atualizada com sucesso!`, 'emerald');
+}
+
+function devChangeMemberRoleType(memberId, newRoleType) {
+  if (!isDeveloperUser(getLoggedInUser())) {
+    showToast('Acesso restrito ao Desenvolvedor Fernando Santana.', 'rose');
+    return;
+  }
+  const member = getMemberById(memberId);
+  if (!member) return;
+  if (member.id === 'm1' && newRoleType !== 'developer') {
+    showToast('A conta principal do Desenvolvedor não pode ser rebaixada.', 'amber');
+    renderApp();
+    return;
+  }
+  member.roleType = newRoleType;
+  if (newRoleType === 'director' || newRoleType === 'leader' || newRoleType === 'developer') {
+    member.canMarkAttendance = true;
+  }
+  saveData();
+  renderApp();
+  showToast(`Nível de ${member.name} alterado para ${getRoleTypeLabel(newRoleType)}!`, 'emerald');
+}
+
+function renderDevMasterVaultSection() {
+  if (!isDeveloperUser(getLoggedInUser())) return '';
+
+  const q = (state.devVaultSearch || '').trim().toLowerCase();
+  const sorted = sortItemsByCriteria(state.members || [], 'name_asc', m => m.name);
+  const filtered = q
+    ? sorted.filter(m =>
+        (m.name || '').toLowerCase().includes(q) ||
+        (m.email || '').toLowerCase().includes(q) ||
+        (m.congregation || '').toLowerCase().includes(q) ||
+        (m.phone || '').includes(q)
+      )
+    : sorted;
+
+  const audit = Array.isArray(state.cloudAuditLog) ? state.cloudAuditLog.slice(0, 10) : [];
+  const base64Photos = (state.members || []).filter(m => String(m.photoUrl || '').startsWith('data:image/')).length;
+  const blobPhotos = (state.members || []).filter(m => String(m.photoUrl || '').startsWith('/api/upload')).length;
+  const approxKb = Math.round((JSON.stringify({ r: state.roles, m: state.members, s: state.schedules, c: state.contentMap }).length) / 1024);
+
+  return `
+    <div class="space-y-5">
+      <!-- COFRE MASTER DE ACESSOS & SENHAS (EXCLUSIVO DEV) -->
+      <div class="glass-panel rounded-3xl p-5 sm:p-6 border border-emerald-500/35 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+          <div>
+            <h2 class="text-base sm:text-lg font-display font-extrabold text-white flex items-center gap-2">
+              <i data-lucide="key-round" class="w-5 h-5 text-emerald-400"></i>
+              <span>Cofre Master de Acessos &amp; Recuperação de Senhas (Exclusivo Dev)</span>
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Apenas você (Fernando Santana) visualiza todas as senhas, redefine acessos perdidos e altera permissões. Outros usuários recebem senhas mascaradas do servidor.
+            </p>
+          </div>
+          <button
+            type="button"
+            onclick="openDevXpModal()"
+            class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs transition shrink-0">
+            <i data-lucide="sliders" class="w-3.5 h-3.5"></i>
+            <span>Gerenciar XP (Dev)</span>
+          </button>
+        </div>
+
+        <div class="relative">
+          <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input
+            id="dev-vault-search"
+            type="text"
+            value="${escapeHTML(state.devVaultSearch || '')}"
+            oninput="setDevVaultSearch(this.value)"
+            placeholder="Buscar voluntário por nome, Gmail, congregação ou telefone..."
+            class="w-full bg-slate-950/90 border border-slate-800 focus:border-emerald-400 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none" />
+        </div>
+
+        <div class="max-h-[420px] overflow-y-auto space-y-2 pr-1">
+          ${filtered.map(m => {
+            const pwdDisplay = (!m.password || m.password === '__PROTECTED__') ? '•••••• (sincronize p/ destravar)' : m.password;
+            return `
+              <div class="p-3 rounded-2xl bg-slate-900/85 border border-slate-800 hover:border-slate-700 flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+                <div class="min-w-0 flex-1">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <strong class="text-xs sm:text-sm text-white">${escapeHTML(m.name)}</strong>
+                    <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-950 text-emerald-300 border border-slate-800">${escapeHTML(m.email || 'Sem Gmail')}</span>
+                    <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/15 text-amber-300 border border-amber-500/30">🔑 ${escapeHTML(pwdDisplay)}</span>
+                  </div>
+                </div>
+
+                <div class="flex flex-wrap items-center gap-1.5 shrink-0">
+                  <select
+                    onchange="devChangeMemberRoleType('${m.id}', this.value)"
+                    class="bg-slate-950 border border-slate-700 rounded-lg px-2 py-1 text-[11px] font-bold text-slate-200">
+                    <option value="member" ${(m.roleType || 'member') === 'member' ? 'selected' : ''}>Voluntário</option>
+                    <option value="leader" ${m.roleType === 'leader' ? 'selected' : ''}>Líder</option>
+                    <option value="director" ${m.roleType === 'director' ? 'selected' : ''}>Diretor</option>
+                    <option value="developer" ${m.roleType === 'developer' ? 'selected' : ''}>Desenvolvedor</option>
+                  </select>
+                  <button
+                    type="button"
+                    onclick="devChangeMemberPassword('${m.id}')"
+                    class="no-btn-scale px-2.5 py-1 rounded-lg bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-[11px] font-bold transition">
+                    Alterar Senha
+                  </button>
+                  <button
+                    type="button"
+                    onclick="devChangeMemberPassword('${m.id}', 'midia123')"
+                    title="Redefinir senha para midia123"
+                    class="no-btn-scale px-2 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 text-[10px] font-bold transition">
+                    Reset
+                  </button>
+                  <button
+                    type="button"
+                    onclick="sendMemberAccessViaWhatsApp('${m.id}')"
+                    title="Enviar login e senha no WhatsApp"
+                    class="no-btn-scale px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold transition">
+                    WhatsApp
+                  </button>
+                </div>
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+
+      <!-- SAÚDE DO SISTEMA & AUDITORIA DA NUVEM -->
+      <div class="glass-panel rounded-3xl p-5 sm:p-6 border border-cyan-500/30 space-y-4">
+        <div class="flex items-center justify-between gap-2 pb-3 border-b border-slate-800">
+          <h2 class="text-base font-display font-extrabold text-white flex items-center gap-2">
+            <i data-lucide="activity" class="w-5 h-5 text-cyan-400"></i>
+            <span>Diagnóstico Técnico &amp; Trilha de Auditoria da Nuvem</span>
+          </h2>
+          <span class="px-2.5 py-0.5 rounded-full text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+            Versão Nuvem: v${state.cloudVersion || 0}
+          </span>
+        </div>
+
+        <div class="grid grid-cols-2 sm:grid-cols-4 gap-3">
+          <div class="p-3 rounded-2xl bg-slate-900/80 border border-slate-800">
+            <span class="text-[10px] uppercase font-bold text-slate-400 block">Tamanho Banco</span>
+            <strong class="text-lg font-display text-white">~${approxKb} KB</strong>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-900/80 border border-slate-800">
+            <span class="text-[10px] uppercase font-bold text-slate-400 block">Fotos no Blob</span>
+            <strong class="text-lg font-display text-emerald-400">${blobPhotos}</strong>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-900/80 border border-slate-800">
+            <span class="text-[10px] uppercase font-bold text-slate-400 block">Fotos Base64</span>
+            <strong class="text-lg font-display text-amber-400">${base64Photos}</strong>
+          </div>
+          <div class="p-3 rounded-2xl bg-slate-900/80 border border-slate-800">
+            <span class="text-[10px] uppercase font-bold text-slate-400 block">Sessão HMAC</span>
+            <strong class="text-lg font-display ${getSessionToken() ? 'text-emerald-400' : 'text-amber-300'}">${getSessionToken() ? 'Ativa' : 'Local'}</strong>
+          </div>
+        </div>
+
+        <div class="space-y-1.5">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-slate-400">Últimas gravações no Vercel Blob</div>
+          ${audit.length === 0 ? `
+            <div class="text-xs text-slate-500 italic">Os próximos salvamentos na nuvem aparecerão registrados aqui automaticamente.</div>
+          ` : `
+            <div class="space-y-1.5 max-h-48 overflow-y-auto">
+              ${audit.map(a => `
+                <div class="px-3 py-2 rounded-xl bg-slate-950/75 border border-slate-800 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                  <span class="font-mono font-bold text-cyan-300">v${a.version}</span>
+                  <span class="text-slate-200 font-semibold flex-1 truncate">${escapeHTML(a.by || 'system')}</span>
+                  <span class="text-slate-400">${a.membersCount ?? 0} vol • ${a.schedulesCount ?? 0} esc</span>
+                  <span class="text-slate-500 font-mono text-[10px]">${a.at ? new Date(a.at).toLocaleString('pt-BR') : ''}</span>
+                </div>
+              `).join('')}
+            </div>
+          `}
+        </div>
+      </div>
+    </div>
+  `;
+}
