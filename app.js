@@ -7042,20 +7042,123 @@ function handleSaveMember(e) {
   renderApp();
 }
 
-function deleteMember(memberId) {
+function executeMemberDeletion(memberId, authorizedByLabel = '') {
   const member = getMemberById(memberId);
   if (!member) return;
-  if (!confirm(`Remover ${member.name} da equipe de mídia?`)) return;
   state.members = state.members.filter(m => m.id !== memberId);
   state.schedules.forEach(s => {
-    s.assignments = s.assignments.filter(a => a.memberId !== memberId);
+    s.assignments = (s.assignments || []).filter(a => a.memberId !== memberId);
   });
+  if (state.memberExpandedIds && state.memberExpandedIds[memberId]) {
+    delete state.memberExpandedIds[memberId];
+  }
   if (state.activeMemberId === memberId) {
     state.activeMemberId = state.members[0]?.id || 'm1';
   }
   saveData();
   renderApp();
-  showToast('Membro removido da equipe.', 'rose');
+  showToast(
+    authorizedByLabel
+      ? `${member.name} removido da equipe (autorizado por ${authorizedByLabel}).`
+      : `${member.name} removido da equipe.`,
+    'rose'
+  );
+}
+
+function closeDeleteMemberConfirmModal() {
+  const modal = document.getElementById('modal-confirm-delete-member');
+  if (modal) modal.classList.add('hidden');
+  const pwd = document.getElementById('delete-member-auth-password');
+  if (pwd) pwd.value = '';
+  const err = document.getElementById('delete-member-auth-error');
+  if (err) {
+    err.textContent = '';
+    err.classList.add('hidden');
+  }
+}
+
+function openDeleteMemberConfirmModal(member) {
+  const modal = document.getElementById('modal-confirm-delete-member');
+  if (!modal || !member) return;
+  const idEl = document.getElementById('delete-member-target-id');
+  const nameEl = document.getElementById('delete-member-target-name');
+  const pwdEl = document.getElementById('delete-member-auth-password');
+  const errEl = document.getElementById('delete-member-auth-error');
+  if (idEl) idEl.value = member.id;
+  if (nameEl) nameEl.textContent = member.name;
+  if (pwdEl) pwdEl.value = '';
+  if (errEl) {
+    errEl.textContent = '';
+    errEl.classList.add('hidden');
+  }
+  modal.classList.remove('hidden');
+  if (window.lucide) window.lucide.createIcons();
+  if (pwdEl) setTimeout(() => pwdEl.focus(), 30);
+}
+
+function verifyDirectorOrLeaderPassword(inputPassword) {
+  const cleanPwd = String(inputPassword || '').trim();
+  if (!cleanPwd) return null;
+  return state.members.find(m =>
+    (m.roleType === 'director' || m.roleType === 'leader') &&
+    String(m.password || '').trim() === cleanPwd
+  ) || null;
+}
+
+function handleConfirmDeleteMember(e) {
+  e.preventDefault();
+  const logged = getLoggedInUser();
+  const memberId = document.getElementById('delete-member-target-id')?.value;
+  const pwd = document.getElementById('delete-member-auth-password')?.value || '';
+  const errEl = document.getElementById('delete-member-auth-error');
+
+  if (!memberId) return;
+
+  if (isDeveloperUser(logged)) {
+    closeDeleteMemberConfirmModal();
+    executeMemberDeletion(memberId, 'Desenvolvedor');
+    return;
+  }
+
+  const authorizer = verifyDirectorOrLeaderPassword(pwd);
+  if (!authorizer) {
+    const msg = 'Senha incorreta. Informe a senha de um Diretor ou Líder para confirmar a exclusão.';
+    if (errEl) {
+      errEl.textContent = msg;
+      errEl.classList.remove('hidden');
+    }
+    showToast(msg, 'rose');
+    return;
+  }
+
+  closeDeleteMemberConfirmModal();
+  executeMemberDeletion(memberId, authorizer.name);
+}
+
+function deleteMember(memberId) {
+  const logged = getLoggedInUser();
+  const member = getMemberById(memberId);
+  if (!member) return;
+
+  // Desenvolvedor (Fernando Santana) tem permissão total direta, sem pedir senha
+  if (isDeveloperUser(logged)) {
+    if (!confirm(`Remover ${member.name} da equipe de mídia?`)) return;
+    executeMemberDeletion(memberId);
+    return;
+  }
+
+  if (!isPrivilegedUser(logged)) {
+    showToast('Apenas o Desenvolvedor, Diretor ou Líder podem remover voluntários.', 'rose');
+    return;
+  }
+
+  if (member.roleType === 'developer') {
+    showToast('Não é permitido remover a conta do Desenvolvedor.', 'rose');
+    return;
+  }
+
+  // Diretor ou Líder: exigir confirmação com senha de Diretor ou Líder
+  openDeleteMemberConfirmModal(member);
 }
 
 function sendMemberAccessViaWhatsApp(memberId) {
@@ -13630,6 +13733,7 @@ document.addEventListener('keydown', (e) => {
   } else if (e.key === 'Escape') {
     closeQuickSearchModal();
     closeDevXpModal();
+    closeDeleteMemberConfirmModal();
   }
 });
 

@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v68-fix-exclusao-voluntario-permanente';
+const CACHE_NAME = 'ad-midia-hub-cache-v69-senha-exclusao-voluntario';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
