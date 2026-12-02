@@ -296,6 +296,12 @@ function isPrivilegedUser(member = getEffectiveUser()) {
   return member.roleType === 'developer' || member.roleType === 'director' || member.roleType === 'leader';
 }
 
+function canEvaluateVolunteers() {
+  const logged = getLoggedInUser();
+  if (!logged) return false;
+  return logged.roleType === 'developer' || logged.roleType === 'director' || logged.roleType === 'leader';
+}
+
 function canMarkAttendanceUser(member = getEffectiveUser()) {
   if (!member) {
     return state.mode === 'director';
@@ -1623,8 +1629,9 @@ function renderStarRatingWidget(member, canEvaluate = false) {
   const score = typeof member.starRating === 'number' ? member.starRating : 0;
   const isValidated = score > 0;
   const perf = getMemberRolePerformance(member);
+  const allowEvaluate = Boolean(canEvaluate && canEvaluateVolunteers());
 
-  if (!canEvaluate) {
+  if (!allowEvaluate) {
     return `
       <div class="flex flex-wrap items-center gap-1.5">
         <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl border ${
@@ -3236,6 +3243,10 @@ function renderEvalStarsPreview(score) {
 
 function handleSaveEvaluation(e) {
   e.preventDefault();
+  if (!canEvaluateVolunteers()) {
+    showToast('Apenas o Diretor, Líder ou Desenvolvedor podem avaliar voluntários.', 'rose');
+    return;
+  }
   const memberId = document.getElementById('eval-member-id').value;
   const mode = document.getElementById('eval-mode-input')?.value || 'general';
   const score = Number(document.getElementById('eval-score-input').value || 0);
@@ -9419,14 +9430,16 @@ function renderMembersTab() {
                       <i data-lucide="send" class="w-3.5 h-3.5"></i>
                       <span>WhatsApp</span>
                     </button>
-                    <button
-                      type="button"
-                      onclick="openEvaluationModal('${member.id}')"
-                      title="Avaliar Voluntário (0 a 10 Estrelas)"
-                      class="no-btn-scale inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-extrabold transition">
-                      <i data-lucide="star" class="w-3.5 h-3.5"></i>
-                      <span>Avaliar</span>
-                    </button>
+                    ${canEvaluateVolunteers() ? `
+                      <button
+                        type="button"
+                        onclick="openEvaluationModal('${member.id}')"
+                        title="Avaliar Voluntário (0 a 10 Estrelas)"
+                        class="no-btn-scale inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-extrabold transition">
+                        <i data-lucide="star" class="w-3.5 h-3.5"></i>
+                        <span>Avaliar</span>
+                      </button>
+                    ` : ''}
                     <button
                       type="button"
                       onclick="openQrModal('${member.id}')"
@@ -10073,14 +10086,17 @@ function renderRankingTab() {
                     </button>
                   ` : ''}
 
-                  ${isDirector ? `
+                  ${canEvaluateVolunteers() ? `
                     <button
+                      type="button"
                       onclick="openEvaluationModal('${item.member.id}')"
                       title="Avaliar Voluntário (0 a 10 Estrelas)"
-                      class="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-extrabold flex items-center gap-1 transition">
+                      class="no-btn-scale px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-xs font-extrabold flex items-center gap-1 transition">
                       <i data-lucide="star" class="w-3.5 h-3.5"></i>
                       <span>Avaliar</span>
                     </button>
+                  ` : ''}
+                  ${isDirector ? `
                     <button
                       onclick="awardBonusParticipation('${item.member.id}', 100)"
                       title="Dar +1 participação e +100 XP"
@@ -10414,12 +10430,15 @@ function renderAttendanceTab() {
                             class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-cyan-300 border border-slate-700 text-xs">
                             <i data-lucide="qr-code" class="w-3.5 h-3.5"></i>
                           </button>
-                          <button
-                            onclick="openEvaluationModal('${m.id}')"
-                            class="px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold flex items-center gap-1">
-                            <i data-lucide="star" class="w-3 h-3"></i>
-                            <span>Avaliar (${m.starRating || 0}/10)</span>
-                          </button>
+                          ${canEvaluateVolunteers() ? `
+                            <button
+                              type="button"
+                              onclick="openEvaluationModal('${m.id}')"
+                              class="no-btn-scale px-2.5 py-1.5 rounded-xl bg-amber-500/20 hover:bg-amber-500/30 text-amber-300 border border-amber-500/40 text-[11px] font-bold flex items-center gap-1">
+                              <i data-lucide="star" class="w-3 h-3"></i>
+                              <span>Avaliar (${m.starRating || 0}/10)</span>
+                            </button>
+                          ` : ''}
                           <button
                             onclick="markAttendanceByQrToken('${m.qrToken}')"
                             class="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-extrabold text-[11px] flex items-center gap-1">
@@ -12204,14 +12223,16 @@ function renderDashboardTab() {
                 <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
                 <span>Editar</span>
               </button>
-              <button
-                type="button"
-                onclick="openEvaluationModal('${member.id}', 'role')"
-                title="Avaliar por Função & Ver Histórico"
-                class="no-btn-scale py-1.5 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 font-bold text-[11px] flex items-center gap-1 transition">
-                <i data-lucide="star" class="w-3.5 h-3.5"></i>
-                <span>Avaliar</span>
-              </button>
+              ${canEvaluateVolunteers() ? `
+                <button
+                  type="button"
+                  onclick="openEvaluationModal('${member.id}', 'role')"
+                  title="Avaliar por Função & Ver Histórico"
+                  class="no-btn-scale py-1.5 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 font-bold text-[11px] flex items-center gap-1 transition">
+                  <i data-lucide="star" class="w-3.5 h-3.5"></i>
+                  <span>Avaliar</span>
+                </button>
+              ` : ''}
               <button
                 type="button"
                 onclick="sendMemberAccessViaWhatsApp('${member.id}')"
