@@ -7105,6 +7105,17 @@ function renderHeader() {
             </button>
 
             <button
+              onclick="setActiveTab('ranking')"
+              class="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition shrink-0 ${
+                state.activeTab === 'ranking'
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
+                  : 'text-slate-400 hover:text-amber-200 hover:bg-slate-900/50'
+              }">
+              <i data-lucide="trophy" class="w-4 h-4 text-amber-400"></i>
+              <span>Destaques & Equipe</span>
+            </button>
+
+            <button
               onclick="setActiveTab('my_area')"
               class="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition shrink-0 ${
                 state.activeTab === 'my_area'
@@ -7173,17 +7184,6 @@ function renderHeader() {
                 <span>Relatórios & Cantina</span>
               </button>
             ` : ''}
-
-            <button
-              onclick="setActiveTab('ranking')"
-              class="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition shrink-0 ${
-                state.activeTab === 'ranking'
-                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 shadow-sm'
-                  : 'text-slate-400 hover:text-amber-200 hover:bg-slate-900/50'
-              }">
-              <i data-lucide="trophy" class="w-4 h-4 text-amber-400"></i>
-              <span>Destaques & Equipe</span>
-            </button>
 
             ${isDev ? `
               <button
@@ -11193,135 +11193,121 @@ function renderDashboardTab() {
     return list;
   };
 
-  // Renderizador de Card Expansível de Voluntário (estilo MIEADI)
+  // Renderizador de Card de Voluntário no Dashboard (sempre visível, sem botão de expansão)
   const renderExpandableMemberCard = (member, extraSubtitle = '') => {
-    const key = `m_${member.id}`;
-    const isExpanded = Boolean(expandedMap[key]);
     const perf = getMemberRolePerformance(member);
     const cardCode = member.memberCardNumber || member.qrToken || member.id.toUpperCase();
     const roleLabel = getRoleTypeLabel(member.roleType);
     const initials = getInitials(member.name);
 
     return `
-      <div class="rounded-2xl border transition ${
-        isExpanded
-          ? 'bg-slate-900/95 border-amber-500/50 shadow-md'
-          : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
-      }">
-        <!-- Cabeçalho Compacto Clicável -->
-        <button
-          type="button"
-          onclick="toggleDashboardCard('${key}')"
-          class="no-btn-scale no-btn-upper w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left">
-          <div class="flex items-center gap-2.5 min-w-0">
-            ${member.photoUrl
-              ? `<img src="${escapeHTML(member.photoUrl)}" alt="${escapeHTML(member.name)}" class="w-8 h-8 rounded-full object-cover border border-slate-700 shrink-0" />`
-              : `<span class="w-8 h-8 rounded-full bg-slate-800 border border-slate-700 text-slate-200 font-display font-bold text-[11px] flex items-center justify-center shrink-0">${initials}</span>`}
-            <div class="min-w-0">
-              <div class="text-xs font-display font-bold text-white uppercase tracking-wide truncate">
-                ${escapeHTML(member.name)}
-              </div>
-              <div class="flex items-center gap-1.5 text-[10px] text-slate-400 truncate mt-0.5">
-                <span>${escapeHTML(roleLabel)}</span>
-                <span>•</span>
-                <span class="font-mono">#${escapeHTML(cardCode)}</span>
-                ${perf.bestRole ? `<span class="text-emerald-400 font-bold">• 🏆 ${escapeHTML(perf.bestRole.roleName)} (${perf.bestRole.avg.toFixed(1)}★)</span>` : ''}
-                ${extraSubtitle ? `<span class="text-amber-300 font-semibold">• ${extraSubtitle}</span>` : ''}
-              </div>
+      <div class="rounded-2xl border bg-slate-900/75 border-slate-800/90 hover:border-slate-700 transition flex flex-col justify-between">
+        <!-- Cabeçalho do Voluntário -->
+        <div class="px-3.5 py-3 flex items-center gap-2.5 min-w-0">
+          ${member.photoUrl
+            ? `<img src="${escapeHTML(member.photoUrl)}" alt="${escapeHTML(member.name)}" class="w-9 h-9 rounded-full object-cover border border-slate-700 shrink-0" />`
+            : `<span class="w-9 h-9 rounded-full bg-slate-800 border border-slate-700 text-slate-200 font-display font-bold text-xs flex items-center justify-center shrink-0">${initials}</span>`}
+          <div class="min-w-0 flex-1">
+            <div class="text-xs font-display font-bold text-white uppercase tracking-wide truncate">
+              ${escapeHTML(member.name)}
+            </div>
+            <div class="flex flex-wrap items-center gap-1.5 text-[10px] text-slate-400 mt-0.5">
+              <span>${escapeHTML(roleLabel)}</span>
+              <span>•</span>
+              <span class="font-mono">#${escapeHTML(cardCode)}</span>
+              ${perf.bestRole ? `<span class="text-emerald-400 font-bold">• 🏆 ${escapeHTML(perf.bestRole.roleName)} (${perf.bestRole.avg.toFixed(1)}★)</span>` : ''}
+              ${extraSubtitle ? `<span class="text-amber-300 font-semibold">• ${extraSubtitle}</span>` : ''}
             </div>
           </div>
-          <i data-lucide="${isExpanded ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4 text-slate-400 shrink-0"></i>
-        </button>
+        </div>
 
-        <!-- Conteúdo Expandido (Igual ao modelo MIEADI) -->
-        ${isExpanded ? `
-          <div class="px-3.5 pb-3.5 pt-2 border-t border-slate-800/80 space-y-2.5 text-xs">
-            <div class="space-y-1 text-[11px] text-slate-300">
-              ${member.email ? `
-                <div class="flex items-center gap-2 truncate">
-                  <i data-lucide="mail" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
-                  <span class="truncate">${escapeHTML(member.email)}</span>
-                </div>
-              ` : ''}
-              ${member.phone ? `
-                <div class="flex items-center gap-2">
-                  <i data-lucide="phone" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
-                  <span>${escapeHTML(member.phone)}</span>
-                </div>
-              ` : ''}
-              ${member.congregation ? `
-                <div class="flex items-center gap-2 truncate">
-                  <i data-lucide="map-pin" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
-                  <span class="truncate">Cong. ${escapeHTML(member.congregation)}${member.age ? ` • ${escapeHTML(member.age)}` : ''}</span>
-                </div>
-              ` : ''}
+        <!-- Conteúdo Direto (Sempre Visível) -->
+        <div class="px-3.5 pb-3.5 pt-2 border-t border-slate-800/80 space-y-2.5 text-xs">
+          <div class="space-y-1 text-[11px] text-slate-300">
+            ${member.email ? `
+              <div class="flex items-center gap-2 truncate">
+                <i data-lucide="mail" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+                <span class="truncate">${escapeHTML(member.email)}</span>
+              </div>
+            ` : ''}
+            ${member.phone ? `
               <div class="flex items-center gap-2">
-                <i data-lucide="credit-card" class="w-3.5 h-3.5 text-amber-400 shrink-0"></i>
-                <button
-                  type="button"
-                  onclick="openQrModal('${member.id}')"
-                  class="no-btn-scale text-amber-400 hover:underline font-semibold text-[11px]">
-                  Credencial QR: ${escapeHTML(cardCode)}
-                </button>
+                <i data-lucide="phone" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+                <span>${escapeHTML(member.phone)}</span>
               </div>
-            </div>
-
-            <!-- Funções & Avaliação -->
-            <div class="flex flex-wrap items-center gap-1 pt-1">
-              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold badge-theme-amber">
-                ⭐ Geral: ${member.starRating || 0}/10
-              </span>
-              ${(member.skills || []).slice(0, 4).map(sid => {
-                const r = getRoleById(sid);
-                const rp = perf.byRole.find(p => p.roleId === sid);
-                return `
-                  <button
-                    type="button"
-                    onclick="${canManage ? `openEvaluationModal('${member.id}', 'role', '${sid}')` : ''}"
-                    class="no-btn-scale px-2 py-0.5 rounded-md text-[10px] font-semibold border ${r.badgeClass}">
-                    ${escapeHTML(r.shortName)}${rp ? ` ★${rp.avg.toFixed(1)}` : ''}
-                  </button>
-                `;
-              }).join('')}
-            </div>
-
-            <!-- Barra Inferior de Ações do Card -->
-            <div class="flex items-center gap-1.5 pt-2 border-t border-slate-800/80">
-              ${canManage ? `
-                <button
-                  type="button"
-                  onclick="openMemberModal('${member.id}')"
-                  class="no-btn-scale flex-1 py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition">
-                  <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
-                  <span>Editar</span>
-                </button>
-                <button
-                  type="button"
-                  onclick="openEvaluationModal('${member.id}', 'role')"
-                  title="Avaliar por Função & Ver Histórico"
-                  class="no-btn-scale py-1.5 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 font-bold text-[11px] flex items-center gap-1 transition">
-                  <i data-lucide="star" class="w-3.5 h-3.5"></i>
-                  <span>Avaliar</span>
-                </button>
-                <button
-                  type="button"
-                  onclick="sendMemberAccessViaWhatsApp('${member.id}')"
-                  title="Enviar acesso no WhatsApp"
-                  class="no-btn-scale p-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition">
-                  <i data-lucide="send" class="w-3.5 h-3.5"></i>
-                </button>
-              ` : `
-                <button
-                  type="button"
-                  onclick="openQrModal('${member.id}')"
-                  class="no-btn-scale flex-1 py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition">
-                  <i data-lucide="qr-code" class="w-3.5 h-3.5"></i>
-                  <span>Ver Credencial QR</span>
-                </button>
-              `}
+            ` : ''}
+            ${member.congregation ? `
+              <div class="flex items-center gap-2 truncate">
+                <i data-lucide="map-pin" class="w-3.5 h-3.5 text-slate-500 shrink-0"></i>
+                <span class="truncate">Cong. ${escapeHTML(member.congregation)}${member.age ? ` • ${escapeHTML(member.age)}` : ''}</span>
+              </div>
+            ` : ''}
+            <div class="flex items-center gap-2">
+              <i data-lucide="credit-card" class="w-3.5 h-3.5 text-amber-400 shrink-0"></i>
+              <button
+                type="button"
+                onclick="openQrModal('${member.id}')"
+                class="no-btn-scale text-amber-400 hover:underline font-semibold text-[11px]">
+                Credencial QR: ${escapeHTML(cardCode)}
+              </button>
             </div>
           </div>
-        ` : ''}
+
+          <!-- Funções & Avaliação -->
+          <div class="flex flex-wrap items-center gap-1 pt-1">
+            <span class="px-2 py-0.5 rounded-md text-[10px] font-bold badge-theme-amber">
+              ⭐ Geral: ${member.starRating || 0}/10
+            </span>
+            ${(member.skills || []).slice(0, 4).map(sid => {
+              const r = getRoleById(sid);
+              const rp = perf.byRole.find(p => p.roleId === sid);
+              return `
+                <button
+                  type="button"
+                  onclick="${canManage ? `openEvaluationModal('${member.id}', 'role', '${sid}')` : ''}"
+                  class="no-btn-scale px-2 py-0.5 rounded-md text-[10px] font-semibold border ${r.badgeClass}">
+                  ${escapeHTML(r.shortName)}${rp ? ` ★${rp.avg.toFixed(1)}` : ''}
+                </button>
+              `;
+            }).join('')}
+          </div>
+
+          <!-- Barra Inferior de Ações do Card -->
+          <div class="flex items-center gap-1.5 pt-2 border-t border-slate-800/80">
+            ${canManage ? `
+              <button
+                type="button"
+                onclick="openMemberModal('${member.id}')"
+                class="no-btn-scale flex-1 py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="pencil" class="w-3.5 h-3.5"></i>
+                <span>Editar</span>
+              </button>
+              <button
+                type="button"
+                onclick="openEvaluationModal('${member.id}', 'role')"
+                title="Avaliar por Função & Ver Histórico"
+                class="no-btn-scale py-1.5 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 font-bold text-[11px] flex items-center gap-1 transition">
+                <i data-lucide="star" class="w-3.5 h-3.5"></i>
+                <span>Avaliar</span>
+              </button>
+              <button
+                type="button"
+                onclick="sendMemberAccessViaWhatsApp('${member.id}')"
+                title="Enviar acesso no WhatsApp"
+                class="no-btn-scale p-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition">
+                <i data-lucide="send" class="w-3.5 h-3.5"></i>
+              </button>
+            ` : `
+              <button
+                type="button"
+                onclick="openQrModal('${member.id}')"
+                class="no-btn-scale flex-1 py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-100 border border-slate-700 font-semibold text-[11px] flex items-center justify-center gap-1.5 transition">
+                <i data-lucide="qr-code" class="w-3.5 h-3.5"></i>
+                <span>Ver Credencial QR</span>
+              </button>
+            `}
+          </div>
+        </div>
       </div>
     `;
   };
@@ -11332,8 +11318,6 @@ function renderDashboardTab() {
   if (view === 'members' || view === 'performance') {
     const baseList = view === 'performance' ? evaluatedMembers : state.members;
     const filtered = filterAndSortMembers(baseList);
-    const allKeys = filtered.map(m => `m_${m.id}`);
-    const anyExpanded = allKeys.some(k => expandedMap[k]);
 
     mainSectionHtml = `
       <!-- Barra Filtros e Busca (Estilo MIEADI) -->
@@ -11374,23 +11358,14 @@ function renderDashboardTab() {
         </div>
       </div>
 
-      <!-- Contador + Recolher/Expandir todos -->
+      <!-- Contador -->
       <div class="flex items-center justify-between px-1 text-xs text-slate-400">
         <span><strong class="text-slate-200">${filtered.length}</strong> de ${baseList.length} ${view === 'performance' ? 'avaliados por função' : 'voluntários'} encontrados</span>
-        ${filtered.length > 0 ? `
-          <button
-            type="button"
-            onclick="toggleAllDashboardCards(${!anyExpanded}, ${JSON.stringify(allKeys).replace(/"/g, '&quot;')})"
-            class="no-btn-scale inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white transition">
-            <i data-lucide="${anyExpanded ? 'chevron-up' : 'chevron-down'}" class="w-3.5 h-3.5"></i>
-            <span>${anyExpanded ? 'Recolher todos' : 'Expandir todos'}</span>
-          </button>
-        ` : ''}
       </div>
 
-      <!-- Grade 3 Colunas de Cards Expansíveis (Estilo MIEADI) -->
+      <!-- Grade 3 Colunas de Cards Diretos -->
       ${filtered.length > 0 ? `
-        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+        <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
           ${filtered.map(m => renderExpandableMemberCard(m)).join('')}
         </div>
       ` : `
@@ -11398,60 +11373,40 @@ function renderDashboardTab() {
           <p class="text-sm font-bold text-slate-300">
             ${view === 'performance' ? 'Nenhum voluntário avaliado por função ainda.' : 'Nenhum voluntário encontrado com esse filtro.'}
           </p>
-          ${view === 'performance' ? `<p class="text-xs text-slate-400">Clique no card <strong>Total Voluntários</strong>, abra qualquer voluntário e clique em <strong>Avaliar</strong> para registrar notas por função.</p>` : ''}
+          ${view === 'performance' ? `<p class="text-xs text-slate-400">Clique no card <strong>Total Voluntários</strong> e clique em <strong>Avaliar</strong> para registrar notas por função.</p>` : ''}
         </div>
       `}
     `;
   } else if (view === 'roles') {
-    const allRoleKeys = state.roles.map(r => `r_${r.id}`);
-    const anyExpanded = allRoleKeys.some(k => expandedMap[k]);
-
     mainSectionHtml = `
       <div class="flex items-center justify-between px-1 text-xs text-slate-400">
         <span><strong class="text-slate-200">${state.roles.length}</strong> funções oficiais da mídia</span>
-        <button
-          type="button"
-          onclick="toggleAllDashboardCards(${!anyExpanded}, ${JSON.stringify(allRoleKeys).replace(/"/g, '&quot;')})"
-          class="no-btn-scale inline-flex items-center gap-1 text-xs text-slate-400 hover:text-white transition">
-          <i data-lucide="${anyExpanded ? 'chevron-up' : 'chevron-down'}" class="w-3.5 h-3.5"></i>
-          <span>${anyExpanded ? 'Recolher todos' : 'Expandir todos'}</span>
-        </button>
       </div>
 
-      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 items-start">
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
         ${state.roles.map(role => {
-          const key = `r_${role.id}`;
-          const isExpanded = Boolean(expandedMap[key]);
           const qualified = state.members.filter(m => Array.isArray(m.skills) && m.skills.includes(role.id));
           return `
-            <div class="rounded-2xl border transition ${isExpanded ? 'bg-slate-900/95 border-amber-500/50 shadow-md' : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'}">
-              <button
-                type="button"
-                onclick="toggleDashboardCard('${key}')"
-                class="no-btn-scale no-btn-upper w-full px-3.5 py-3 flex items-center justify-between gap-2.5 text-left">
-                <div class="flex items-center gap-2.5 min-w-0">
-                  <span class="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${role.badgeClass}">
-                    <i data-lucide="${role.icon}" class="w-4 h-4"></i>
-                  </span>
-                  <div class="min-w-0">
-                    <div class="text-xs font-display font-bold text-white uppercase tracking-wide truncate">${escapeHTML(role.shortName)}</div>
-                    <div class="text-[10px] text-slate-400 truncate mt-0.5">${escapeHTML(role.category)} • ${qualified.length} habilitados</div>
-                  </div>
+            <div class="rounded-2xl border bg-slate-900/75 border-slate-800/90 hover:border-slate-700 transition">
+              <div class="px-3.5 py-3 flex items-center gap-2.5 min-w-0">
+                <span class="w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${role.badgeClass}">
+                  <i data-lucide="${role.icon}" class="w-4 h-4"></i>
+                </span>
+                <div class="min-w-0">
+                  <div class="text-xs font-display font-bold text-white uppercase tracking-wide truncate">${escapeHTML(role.shortName)}</div>
+                  <div class="text-[10px] text-slate-400 truncate mt-0.5">${escapeHTML(role.category)} • ${qualified.length} habilitados</div>
                 </div>
-                <i data-lucide="${isExpanded ? 'chevron-up' : 'chevron-down'}" class="w-4 h-4 text-slate-400 shrink-0"></i>
-              </button>
-              ${isExpanded ? `
-                <div class="px-3.5 pb-3.5 pt-2 border-t border-slate-800/80 space-y-2 text-xs">
-                  <p class="text-[11px] text-slate-400">📍 ${escapeHTML(role.station || 'Templo Sede')}</p>
-                  <div class="flex flex-wrap gap-1.5">
-                    ${qualified.length > 0 ? qualified.map(m => `
-                      <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-[10px] font-semibold">
-                        ${escapeHTML(m.name)}
-                      </span>
-                    `).join('') : `<span class="text-[11px] text-slate-500 italic">Nenhum voluntário vinculado</span>`}
-                  </div>
+              </div>
+              <div class="px-3.5 pb-3.5 pt-2 border-t border-slate-800/80 space-y-2 text-xs">
+                <p class="text-[11px] text-slate-400">📍 ${escapeHTML(role.station || 'Templo Sede')}</p>
+                <div class="flex flex-wrap gap-1.5">
+                  ${qualified.length > 0 ? qualified.map(m => `
+                    <span class="px-2 py-0.5 rounded-lg bg-slate-800 text-slate-200 border border-slate-700 text-[10px] font-semibold">
+                      ${escapeHTML(m.name)}
+                    </span>
+                  `).join('') : `<span class="text-[11px] text-slate-500 italic">Nenhum voluntário vinculado</span>`}
                 </div>
-              ` : ''}
+              </div>
             </div>
           `;
         }).join('')}

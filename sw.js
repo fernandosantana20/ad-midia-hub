@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v59-seguranca-dashboard-tempo-real-pendencias';
+const CACHE_NAME = 'ad-midia-hub-cache-v60-dashboard-direto-destaques-segunda-aba';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
