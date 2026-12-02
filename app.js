@@ -7577,6 +7577,7 @@ function getBirthdayData(members = state.members) {
   const monthNames = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
 
   const birthdayList = [];
+  const monthBirthdayList = [];
 
   members.forEach(member => {
     if (!member.birthDate) return;
@@ -7623,29 +7624,38 @@ function getBirthdayData(members = state.members) {
     // Idade completada este ano
     const age = currentYear - birthYear;
 
-    if (isThisWeek || (diffDays >= 0 && diffDays <= 7)) {
-      birthdayList.push({
-        member,
-        birthDate: member.birthDate,
-        day: birthDay,
-        month: birthMonth + 1,
-        monthName: monthNames[birthMonth],
-        dayOfWeekName,
-        dateFormatted: `${String(birthDay).padStart(2, '0')}/${String(birthMonth + 1).padStart(2, '0')}`,
-        age,
-        diffDays,
-        isToday: diffDays === 0,
-        isPast: diffDays < 0,
-        isUpcoming: diffDays > 0,
-        bdayDate: bdayThisYear
-      });
+    const entry = {
+      member,
+      birthDate: member.birthDate,
+      day: birthDay,
+      month: birthMonth + 1,
+      monthName: monthNames[birthMonth],
+      dayOfWeekName,
+      dateFormatted: `${String(birthDay).padStart(2, '0')}/${String(birthMonth + 1).padStart(2, '0')}`,
+      age,
+      diffDays,
+      isToday: diffDays === 0,
+      isPast: diffDays < 0,
+      isUpcoming: diffDays > 0,
+      isThisWeek: isThisWeek || (diffDays >= 0 && diffDays <= 7),
+      bdayDate: bdayThisYear
+    };
+
+    if (entry.isThisWeek) {
+      birthdayList.push(entry);
+    }
+    if (birthMonth === currentMonth) {
+      monthBirthdayList.push(entry);
     }
   });
 
   birthdayList.sort((a, b) => a.diffDays - b.diffDays);
+  monthBirthdayList.sort((a, b) => a.day - b.day);
 
   return {
     birthdays: birthdayList,
+    monthBirthdays: monthBirthdayList,
+    currentMonthName: monthNames[currentMonth],
     startOfWeekStr: `${String(startOfWeek.getDate()).padStart(2, '0')}/${String(startOfWeek.getMonth() + 1).padStart(2, '0')}`,
     endOfWeekStr: `${String(endOfWeek.getDate()).padStart(2, '0')}/${String(endOfWeek.getMonth() + 1).padStart(2, '0')}`
   };
@@ -7665,103 +7675,127 @@ function sendBirthdayWhatsApp(memberId) {
   }
 }
 
+function renderBirthdayCardCompact(item) {
+  const isToday = item.isToday;
+  return `
+    <div class="rounded-2xl p-3.5 transition-all duration-200 relative overflow-hidden flex flex-col justify-between ${
+      isToday
+        ? 'bg-amber-500/12 border-2 border-amber-400/70 shadow-md'
+        : 'bg-slate-900/80 border border-slate-800 hover:border-amber-500/35'
+    }">
+      ${isToday ? `
+        <div class="absolute top-0 right-0 bg-amber-500 text-slate-950 text-[9px] font-extrabold uppercase px-2.5 py-0.5 rounded-bl-xl shadow flex items-center gap-1">
+          <span>🎂</span>
+          <span>É HOJE!</span>
+        </div>
+      ` : ''}
+
+      <div class="space-y-2.5">
+        <div class="flex items-start gap-2.5">
+          <div class="relative shrink-0">
+            ${renderMemberAvatar(item.member, 'w-10 h-10 rounded-xl text-xs', false)}
+            <span class="absolute -bottom-1 -right-1 text-xs">🎈</span>
+          </div>
+          <div class="min-w-0 pr-5">
+            <h4 class="text-xs sm:text-sm font-display font-extrabold text-white truncate">${escapeHTML(item.member.name)}</h4>
+            <p class="text-[11px] text-amber-400 font-medium truncate">${escapeHTML(item.member.title || 'Voluntário AD Mídia')}</p>
+            <p class="text-[10px] text-slate-400 truncate mt-0.5">⛪ ${escapeHTML(item.member.congregation || 'Sede')}</p>
+          </div>
+        </div>
+
+        <div class="px-2.5 py-2 rounded-xl bg-slate-950/75 border border-slate-800/80 flex items-center justify-between text-xs">
+          <div>
+            <span class="text-[9px] uppercase font-bold text-slate-400 block">${item.dayOfWeekName}</span>
+            <strong class="text-amber-400 font-display text-xs sm:text-sm">${item.dateFormatted}</strong>
+          </div>
+          <div class="text-right">
+            <span class="text-[9px] uppercase font-bold text-slate-400 block">Completando</span>
+            <strong class="text-amber-300 font-display text-xs sm:text-sm">${item.age} anos 🎂</strong>
+          </div>
+        </div>
+      </div>
+
+      <div class="mt-2.5 pt-2 border-t border-slate-800/80">
+        <button
+          type="button"
+          onclick="sendBirthdayWhatsApp('${item.member.id}')"
+          class="no-btn-scale w-full py-1.5 px-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-sm transition">
+          <i data-lucide="send" class="w-3 h-3"></i>
+          <span>Parabéns no WhatsApp</span>
+        </button>
+      </div>
+    </div>
+  `;
+}
+
 function renderBirthdayWidget() {
   const data = getBirthdayData();
-  const birthdays = data.birthdays;
+  const weekBirthdays = data.birthdays || [];
+  const monthBirthdays = data.monthBirthdays || [];
 
   return `
-    <div class="glass-panel rounded-3xl p-5 sm:p-6 border border-amber-500/25 relative overflow-hidden">
-      <!-- Header do Dashboard de Aniversariantes -->
-      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-slate-800">
+    <div class="glass-panel rounded-3xl p-4 sm:p-5 border border-amber-500/30 space-y-5 relative overflow-hidden">
+      <!-- Header Geral -->
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-slate-800">
         <div class="flex items-center gap-3">
-          <div class="w-11 h-11 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center font-extrabold shrink-0">
-            <i data-lucide="cake" class="w-6 h-6"></i>
+          <div class="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center shrink-0">
+            <i data-lucide="cake" class="w-5 h-5"></i>
           </div>
           <div>
-            <div class="flex items-center gap-2">
-              <h2 class="text-lg sm:text-xl font-display font-extrabold text-white">Aniversariantes da Semana</h2>
-              <span class="px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase badge-theme-amber">
-                ${birthdays.length} ${birthdays.length === 1 ? 'comemoração' : 'comemorações'}
-              </span>
-            </div>
-            <p class="text-xs text-slate-400 mt-0.5">
-              Semana de <strong class="text-amber-400">${data.startOfWeekStr}</strong> a <strong class="text-amber-400">${data.endOfWeekStr}</strong> • Homenagens da Equipe AD Mídia
+            <h2 class="text-base sm:text-lg font-display font-extrabold text-white">Aniversariantes da Semana &amp; do Mês</h2>
+            <p class="text-[11px] text-slate-400">
+              Semana de <strong class="text-amber-400">${data.startOfWeekStr}</strong> a <strong class="text-amber-400">${data.endOfWeekStr}</strong> • Mês de <strong class="text-pink-300">${data.currentMonthName}</strong>
             </p>
           </div>
         </div>
 
-        <div class="flex items-center gap-2 self-start sm:self-auto">
-          <span class="text-[11px] font-semibold badge-theme-amber px-3 py-1 rounded-xl flex items-center gap-1.5">
-            <span>🎉</span>
-            <span>Vamos celebrar a vida dos nossos voluntários!</span>
+        <div class="flex flex-wrap items-center gap-1.5">
+          <span class="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30">
+            🎂 Semana: ${weekBirthdays.length}
+          </span>
+          <span class="px-2.5 py-1 rounded-xl text-[11px] font-bold bg-pink-500/15 text-pink-300 border border-pink-500/30">
+            🗓️ ${data.currentMonthName}: ${monthBirthdays.length}
           </span>
         </div>
       </div>
 
-      <!-- Conteúdo dos Cards de Aniversariantes -->
-      <div class="mt-4">
-        ${birthdays.length === 0 ? `
-          <div class="text-center py-6 text-slate-400 space-y-1">
-            <p class="text-sm font-semibold">Nenhum voluntário faz aniversário nesta semana atual.</p>
-            <p class="text-xs text-slate-500">Cadastre a data de nascimento dos voluntários no perfil para acompanhar aqui!</p>
+      <!-- 1. Aniversariantes da Semana (Sempre à mostra) -->
+      <div class="space-y-2.5">
+        <div class="flex items-center justify-between px-1">
+          <h3 class="text-xs font-display font-extrabold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+            <span>🎂</span>
+            <span>Aniversariantes da Semana (${weekBirthdays.length})</span>
+          </h3>
+          <span class="text-[11px] text-slate-500">${data.startOfWeekStr} a ${data.endOfWeekStr}</span>
+        </div>
+
+        ${weekBirthdays.length === 0 ? `
+          <div class="rounded-2xl p-4 bg-slate-900/50 border border-slate-800/80 text-center text-xs text-slate-400">
+            Nenhum voluntário faz aniversário nesta semana atual.
           </div>
         ` : `
-          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5">
-            ${birthdays.map(item => {
-              const isToday = item.isToday;
-              return `
-                <div class="rounded-2xl p-4 transition-all duration-300 relative overflow-hidden flex flex-col justify-between ${
-                  isToday
-                    ? 'bg-amber-500/10 border-2 border-amber-400/60 shadow-md scale-[1.01]'
-                    : 'bg-slate-900/80 border border-slate-800 hover:border-amber-500/30'
-                }">
-                  ${isToday ? `
-                    <div class="absolute top-0 right-0 bg-amber-500 text-slate-950 text-[10px] font-extrabold uppercase px-3 py-0.5 rounded-bl-xl shadow flex items-center gap-1">
-                      <span>🎂</span>
-                      <span>É HOJE! PARABÉNS!</span>
-                    </div>
-                  ` : ''}
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            ${weekBirthdays.map(renderBirthdayCardCompact).join('')}
+          </div>
+        `}
+      </div>
 
-                  <div class="space-y-3">
-                    <div class="flex items-start gap-3">
-                      <div class="relative shrink-0">
-                        ${renderMemberAvatar(item.member, 'w-12 h-12 rounded-2xl text-sm', false)}
-                        <span class="absolute -bottom-1 -right-1 text-sm">🎈</span>
-                      </div>
-                      <div class="min-w-0 pr-6">
-                        <h4 class="text-sm font-display font-extrabold text-white truncate">${escapeHTML(item.member.name)}</h4>
-                        <p class="text-xs text-amber-400 font-medium truncate">${escapeHTML(item.member.title || 'Voluntário AD Mídia')}</p>
-                        <p class="text-[11px] text-slate-400 truncate mt-0.5 flex items-center gap-1">
-                          <span>⛪</span>
-                          <span>${escapeHTML(item.member.congregation || 'Sede')}</span>
-                        </p>
-                      </div>
-                    </div>
+      <!-- 2. Aniversariantes do Mês (Sempre à mostra) -->
+      <div class="space-y-2.5 pt-3 border-t border-slate-800/80">
+        <div class="flex items-center justify-between px-1">
+          <h3 class="text-xs font-display font-extrabold uppercase tracking-wider text-pink-300 flex items-center gap-1.5">
+            <span>🗓️</span>
+            <span>Aniversariantes do Mês de ${data.currentMonthName} (${monthBirthdays.length})</span>
+          </h3>
+        </div>
 
-                    <div class="p-2.5 rounded-xl bg-slate-950/70 border border-slate-800/80 flex items-center justify-between text-xs">
-                      <div>
-                        <span class="text-[10px] uppercase font-bold text-slate-400 block">${item.dayOfWeekName}</span>
-                        <strong class="text-amber-400 font-display text-sm">${item.dateFormatted}</strong>
-                      </div>
-                      <div class="text-right">
-                        <span class="text-[10px] uppercase font-bold text-slate-400 block">Completando</span>
-                        <strong class="text-amber-400 font-display text-sm">${item.age} anos 🎂</strong>
-                      </div>
-                    </div>
-                  </div>
-
-                  <div class="mt-3 pt-2.5 border-t border-slate-800/80 flex items-center gap-2">
-                    <button
-                      type="button"
-                      onclick="sendBirthdayWhatsApp('${item.member.id}')"
-                      class="w-full py-2 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow-sm transition">
-                      <i data-lucide="send" class="w-3.5 h-3.5"></i>
-                      <span>Dar Parabéns no WhatsApp</span>
-                    </button>
-                  </div>
-                </div>
-              `;
-            }).join('')}
+        ${monthBirthdays.length === 0 ? `
+          <div class="rounded-2xl p-4 bg-slate-900/50 border border-slate-800/80 text-center text-xs text-slate-400">
+            Nenhum aniversariante cadastrado para o mês de ${data.currentMonthName}.
+          </div>
+        ` : `
+          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            ${monthBirthdays.map(renderBirthdayCardCompact).join('')}
           </div>
         `}
       </div>
@@ -12108,7 +12142,6 @@ function renderDashboardTab() {
   } else if (view === 'highlights') {
     mainSectionHtml = `
       <div class="space-y-4">
-        ${renderBirthdayWidget()}
         ${renderTopRankingBanner()}
       </div>
     `;
@@ -12324,7 +12357,10 @@ function renderDashboardTab() {
         </button>
       </div>
 
-      <!-- Conteúdo Principal Dinâmico (Busca + Cards Expansíveis 3 Colunas) -->
+      <!-- Aniversariantes da Semana e do Mês (Sempre à mostra, sem ocultar) -->
+      ${renderBirthdayWidget()}
+
+      <!-- Conteúdo Principal Dinâmico (Busca + Cards) -->
       ${mainSectionHtml}
     </div>
   `;
