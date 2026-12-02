@@ -10882,6 +10882,9 @@ function renderReportsAndCanteenTab() {
         </div>
       </div>
 
+      <!-- Central Executiva de 8 Relatórios (PDF + Excel) -->
+      ${renderExecutiveReportsCatalog()}
+
       <!-- Relatórios e Lista da Cantina -->
       ${renderCanteenAndAttendanceReportGenerator()}
     </div>

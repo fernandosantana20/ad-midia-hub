@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v72-equipamentos-standby-conflitos-avisos-turnos';
+const CACHE_NAME = 'ad-midia-hub-cache-v73-central-8-relatorios-executivos';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
@@ -10,6 +10,7 @@ const ASSETS_TO_CACHE = [
   './data.js',
   './content-studio.js',
   './operations-hub.js',
+  './reports-suite.js',
   './app.js',
   './manifest.json',
   './icons/icon-192.png',
