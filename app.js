@@ -108,8 +108,12 @@ const state = {
   roleViewMode: 'grid', // 'grid' | 'list'
   roleExpandedIds: {},
   contentTab: 'map', // 'map' | 'storyboard'
+  contentViewMode: 'grid', // 'grid' | 'kanban'
+  contentScheduleFilter: 'all',
   contentSearch: '',
   contentStatusFilter: 'all',
+  cloudVersion: 0,
+  cloudAuditLog: [],
   cloudSyncStatus: 'syncing', // 'synced' | 'syncing' | 'local'
   roles: [],
   members: [],
@@ -391,6 +395,8 @@ async function syncFromCloud(silent = false) {
         if (Array.isArray(cloudData.members) && cloudData.members.length > 0) state.members = cloudData.members;
         if (Array.isArray(cloudData.schedules)) state.schedules = cloudData.schedules;
         if (Array.isArray(cloudData.contentMap)) state.contentMap = cloudData.contentMap;
+        if (typeof cloudData.version === 'number') state.cloudVersion = cloudData.version;
+        if (Array.isArray(cloudData.auditLog)) state.cloudAuditLog = cloudData.auditLog;
         if (cloudData.systemConfig && typeof cloudData.systemConfig === 'object') {
           state.systemConfig = mergeSystemConfig(cloudData.systemConfig);
           applySystemConfig();
@@ -421,17 +427,20 @@ async function syncFromCloud(silent = false) {
   }
 }
 
-async function pushToCloud() {
+async function pushToCloud(forceOverwrite = false) {
   const logged = getLoggedInUser();
   const nowIso = new Date().toISOString();
+  const actorLabel = logged ? `${logged.name} (${logged.email})` : 'system';
   const payloadObj = {
+    expectedVersion: state.cloudVersion || 0,
+    forceOverwrite: Boolean(forceOverwrite),
     roles: state.roles,
     members: state.members,
     schedules: state.schedules,
     contentMap: Array.isArray(state.contentMap) ? state.contentMap : [],
     systemConfig: getSystemConfig(),
     updatedAt: nowIso,
-    updatedBy: logged?.email || 'system'
+    updatedBy: actorLabel
   };
   const bodyStr = JSON.stringify(payloadObj);
 
@@ -447,6 +456,12 @@ async function pushToCloud() {
       },
       body: bodyStr
     });
+    if (res.status === 409) {
+      const conflictJson = await res.json().catch(() => ({}));
+      showToast(`⚠️ Conflito de edição: ${conflictJson.updatedBy || 'outro líder'} salvou dados mais recentes. Sincronizando...`, 'amber');
+      await syncFromCloud(false);
+      return;
+    }
     if (res.ok) {
       const json = await res.json().catch(() => null);
       if (json && json.storageProvider) {
@@ -455,6 +470,8 @@ async function pushToCloud() {
       if (json && json.ok) {
         synced = true;
         state.lastCloudUpdatedAt = json.updatedAt || nowIso;
+        if (typeof json.version === 'number') state.cloudVersion = json.version;
+        if (Array.isArray(json.auditLog)) state.cloudAuditLog = json.auditLog;
       }
     }
   } catch (_) {}
@@ -7219,7 +7236,7 @@ function renderHeader() {
                   ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30 shadow-sm'
                   : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900/50'
               }">
-              <i data-lucide="calendar-Check-2" class="w-4 h-4"></i>
+              <i data-lucide="calendar-check-2" class="w-4 h-4"></i>
               <span>Escalas (${totalSchedules})</span>
             </button>
 
@@ -7298,6 +7315,16 @@ function renderHeader() {
           </nav>
 
           <div class="flex items-center gap-2 py-1 shrink-0 ml-auto flex-wrap">
+            <button
+              type="button"
+              onclick="openQuickSearchModal()"
+              title="Busca Rápida Global (Ctrl+K)"
+              class="no-btn-scale flex items-center gap-2 px-3 py-2 rounded-xl bg-slate-900/90 hover:bg-slate-800 text-slate-400 hover:text-white border border-slate-800 text-xs transition shrink-0">
+              <i data-lucide="search" class="w-3.5 h-3.5 text-amber-400"></i>
+              <span class="hidden sm:inline">Ir para módulo...</span>
+              <kbd class="hidden md:inline-block px-1.5 py-0.2 text-[10px] font-mono bg-slate-950 border border-slate-700 rounded text-slate-400">Ctrl K</kbd>
+            </button>
+
             ${canMark ? `
               <button
                 onclick="openScanAttendanceModal()"
@@ -7339,6 +7366,40 @@ function renderHeader() {
 // COMPONENTE REUTILIZÁVEL: STORYBOARD DO CULTO + MINI PÓDIO DE GAMIFICAÇÃO
 // ============================================================================
 
+function moveStoryboardItem(schedId, itemId, delta) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  if (!sched || !Array.isArray(sched.storyboard)) return;
+  const idx = sched.storyboard.findIndex(i => i.id === itemId);
+  const nextIdx = idx + delta;
+  if (idx < 0 || nextIdx < 0 || nextIdx >= sched.storyboard.length) return;
+  const [moved] = sched.storyboard.splice(idx, 1);
+  sched.storyboard.splice(nextIdx, 0, moved);
+  saveData();
+  renderApp();
+}
+
+function shareStoryboardWhatsApp(schedId) {
+  const sched = state.schedules.find(s => s.id === schedId);
+  if (!sched) return;
+  const items = Array.isArray(sched.storyboard) ? sched.storyboard : [];
+  if (items.length === 0) {
+    showToast('Adicione pelo menos uma cena antes de enviar no WhatsApp.', 'amber');
+    return;
+  }
+  const lines = [
+    `🎬 *STORYBOARD DO CULTO — ${sched.title}*`,
+    `📅 ${formatDateBR(sched.date).full} • ⏰ ${sched.startTime || '19:30'}`,
+    '',
+    ...items.map((item, idx) => {
+      const rolesTxt = (item.targetRoles || []).map(rId => getRoleById(rId).shortName).join(', ');
+      return `*${String(idx + 1).padStart(2, '0')}. [${item.time}] ${item.phase} — ${item.scene}*\n🎥 ${item.cameraCue}${rolesTxt ? `\n👥 Estações: ${rolesTxt}` : ''}`;
+    }),
+    '',
+    `_Enviado via ${getSystemConfig().appName}_`
+  ];
+  window.open(`https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`, '_blank');
+}
+
 function renderStoryboardPanel(sched, isDirector, highlightRoleId = null) {
   if (!sched) return '';
   const items = Array.isArray(sched.storyboard) ? sched.storyboard : [];
@@ -7361,20 +7422,32 @@ function renderStoryboardPanel(sched, isDirector, highlightRoleId = null) {
             </div>
             <p class="text-xs text-slate-400">
               ${isDirector
-                ? 'Timeline de câmeras, telão, cortes e ações de cada momento do culto. Clique no status para marcar AO VIVO.'
+                ? 'Timeline de câmeras, telão, cortes e ações de cada momento do culto. Reordene com ↑/↓ e clique no status para marcar AO VIVO.'
                 : 'Acompanhe o roteiro visual do culto e veja em quais momentos sua função entra em ação.'}
             </p>
           </div>
         </div>
 
-        ${isDirector ? `
-          <button
-            onclick="openStoryboardModal('${sched.id}')"
-            class="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition shrink-0">
-            <i data-lucide="plus-circle" class="w-4 h-4"></i>
-            <span>+ Adicionar Cena</span>
-          </button>
-        ` : ''}
+        <div class="flex flex-wrap items-center gap-2 shrink-0">
+          ${items.length > 0 ? `
+            <button
+              type="button"
+              onclick="shareStoryboardWhatsApp('${sched.id}')"
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm transition">
+              <i data-lucide="send" class="w-3.5 h-3.5"></i>
+              <span>WhatsApp Roteiro</span>
+            </button>
+          ` : ''}
+          ${isDirector ? `
+            <button
+              type="button"
+              onclick="openStoryboardModal('${sched.id}')"
+              class="no-btn-scale flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
+              <i data-lucide="plus-circle" class="w-4 h-4"></i>
+              <span>+ Adicionar Cena</span>
+            </button>
+          ` : ''}
+        </div>
       </div>
 
       <!-- Horizontal / Grid Storyboard Cards -->
@@ -7388,7 +7461,7 @@ function renderStoryboardPanel(sched, isDirector, highlightRoleId = null) {
             ? { label: '🔴 NO AR / AO VIVO', cls: 'bg-rose-500/20 text-rose-300 border-rose-500/50 animate-pulse' }
             : isDone
             ? { label: '✓ Cena Concluída', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' }
-            : { label: `Cena 0${idx + 1} • Pronta`, cls: 'bg-slate-800 text-slate-300 border-slate-700' };
+            : { label: `Cena ${String(idx + 1).padStart(2, '0')} • Pronta`, cls: 'bg-slate-800 text-slate-300 border-slate-700' };
 
           return `
             <div class="rounded-2xl p-4 border transition flex flex-col justify-between gap-3 relative overflow-hidden ${
@@ -7409,20 +7482,43 @@ function renderStoryboardPanel(sched, isDirector, highlightRoleId = null) {
 
                   <div class="flex items-center gap-1">
                     <button
+                      type="button"
                       onclick="cycleStoryboardStatus('${sched.id}', '${item.id}')"
                       title="Clique para alternar: Pronta -> Ao Vivo -> Concluída"
-                      class="text-[10px] font-bold px-2 py-0.5 rounded-full border cursor-pointer transition ${statusConfig.cls}">
+                      class="no-btn-scale text-[10px] font-bold px-2 py-0.5 rounded-full border cursor-pointer transition ${statusConfig.cls}">
                       ${statusConfig.label}
                     </button>
                     ${isDirector ? `
+                      ${idx > 0 ? `
+                        <button
+                          type="button"
+                          onclick="moveStoryboardItem('${sched.id}', '${item.id}', -1)"
+                          title="Mover cena para cima"
+                          class="no-btn-scale p-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300">
+                          <i data-lucide="arrow-up" class="w-3 h-3"></i>
+                        </button>
+                      ` : ''}
+                      ${idx < items.length - 1 ? `
+                        <button
+                          type="button"
+                          onclick="moveStoryboardItem('${sched.id}', '${item.id}', 1)"
+                          title="Mover cena para baixo"
+                          class="no-btn-scale p-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300">
+                          <i data-lucide="arrow-down" class="w-3 h-3"></i>
+                        </button>
+                      ` : ''}
                       <button
+                        type="button"
                         onclick="openStoryboardModal('${sched.id}', '${item.id}')"
-                        class="p-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300">
+                        title="Editar cena"
+                        class="no-btn-scale p-1 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-300">
                         <i data-lucide="pencil" class="w-3 h-3"></i>
                       </button>
                       <button
+                        type="button"
                         onclick="deleteStoryboardItem('${sched.id}', '${item.id}')"
-                        class="p-1 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300">
+                        title="Excluir cena"
+                        class="no-btn-scale p-1 rounded-lg bg-slate-800/80 hover:bg-rose-500/20 text-slate-400 hover:text-rose-300">
                         <i data-lucide="trash-2" class="w-3 h-3"></i>
                       </button>
                     ` : ''}
@@ -9626,40 +9722,65 @@ function renderRankingTab() {
   const loggedUser = getLoggedInUser();
   const canManage = isPrivilegedUser(loggedUser);
   const isDirector = canManage;
+  const cfg = getSystemConfig();
   const rankings = getRankingsList();
   const top3 = rankings.slice(0, 3);
+  const totalXp = rankings.reduce((acc, r) => acc + (r.xp || 0), 0);
+  const totalPresences = rankings.reduce((acc, r) => acc + (r.presences || 0), 0);
 
   return `
-    <div class="space-y-6 animate-view">
-      <!-- Header -->
-      <div class="glass-panel rounded-3xl p-6 border border-amber-500/35 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 mb-2">
-            <i data-lucide="flame" class="w-3.5 h-3.5"></i>
-            <span>TEMPORADA OFICIAL AD MÍDIA HUB</span>
-          </div>
-          <h1 class="text-2xl sm:text-3xl font-display font-extrabold text-white">
-            Ranking Geral & Gamificação da Equipe
-          </h1>
-          <p class="text-xs sm:text-sm text-slate-400 mt-1">
-            Pontuação calculada por Frequência via QR Code (+150 XP), Check-in de Escala (+120 XP) e Avaliação por Estrelas (+30 XP/estrela).
-          </p>
+    <div class="space-y-4 animate-view">
+      <!-- Breadcrumb + Cabeçalho (Modelo MIEADI) -->
+      <div class="space-y-1.5">
+        <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+          <span>${escapeHTML(cfg.appName)}</span>
+          <i data-lucide="chevron-right" class="w-3 h-3"></i>
+          <span class="text-slate-300">Destaques & Equipe</span>
         </div>
 
-        <div class="flex flex-wrap items-center gap-3 shrink-0 text-xs">
-          <div class="p-3 rounded-2xl bg-slate-900/90 border border-slate-800">
-            <span class="text-slate-400 block text-[10px] uppercase">Frequência QR Code</span>
-            <strong class="text-emerald-300 text-sm font-display">+150 XP / leitura</strong>
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="trophy" class="w-6 h-6 text-amber-400"></i>
+              <span>Destaques & Ranking da Equipe</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Frequência QR (+150 XP), Check-in de Escala (+120 XP) e Avaliação por Estrelas (+30 XP/estrela)
+            </p>
           </div>
-          ${canManage ? `
-            <button
-              onclick="resetAllMembersXP()"
-              class="px-4 py-3 rounded-2xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 font-bold text-xs flex items-center gap-2 transition">
-              <i data-lucide="rotate-ccw" class="w-4 h-4"></i>
-              <span>Zerar XP de Todos</span>
-            </button>
-          ` : ''}
+
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            ${canManage ? `
+              <button
+                type="button"
+                onclick="resetAllMembersXP()"
+                class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 font-bold text-xs transition">
+                <i data-lucide="rotate-ccw" class="w-3.5 h-3.5"></i>
+                <span>Zerar XP</span>
+              </button>
+            ` : ''}
+          </div>
         </div>
+      </div>
+
+      <!-- 4 KPI Cards Horizontais (Modelo MIEADI) -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        ${[
+          { label: 'Participantes', val: rankings.length, icon: 'users', tone: 'bg-blue-500/15 border-blue-500/25 text-blue-400' },
+          { label: 'Líder Atual', val: top3[0] ? top3[0].member.name.split(' ')[0] : '—', icon: 'crown', tone: 'bg-amber-500/15 border-amber-500/25 text-amber-400' },
+          { label: 'Presenças QR', val: totalPresences, icon: 'qr-code', tone: 'bg-emerald-500/15 border-emerald-500/25 text-emerald-400' },
+          { label: 'XP Acumulado', val: totalXp, icon: 'flame', tone: 'bg-indigo-500/15 border-indigo-500/25 text-indigo-400' }
+        ].map(kpi => `
+          <div class="rounded-2xl p-3.5 bg-slate-900/65 border border-slate-800/90 flex items-center justify-between gap-2">
+            <div class="min-w-0">
+              <span class="block text-[11px] font-medium text-slate-400 truncate">${kpi.label}</span>
+              <span class="block text-xl sm:text-2xl font-display font-extrabold text-white mt-1 leading-none truncate">${kpi.val}</span>
+            </div>
+            <span class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${kpi.tone}">
+              <i data-lucide="${kpi.icon}" class="w-4 h-4"></i>
+            </span>
+          </div>
+        `).join('')}
       </div>
 
       <!-- Top 3 Podium Cards -->
@@ -9860,40 +9981,70 @@ function renderAttendanceTab() {
     item => (item.log?.date ? `${item.log.date}T${item.log.time || '00:00'}` : item.member?.createdAt)
   );
 
+  const cfg = getSystemConfig();
+  const todayIso = getTodayIsoLocal();
+  const todayCount = visibleLogs.filter(item => (item.log?.date || '').startsWith(todayIso)).length;
+
   return `
-    <div class="space-y-6 animate-view">
-      <!-- Top Banner -->
-      <div class="glass-panel rounded-3xl p-6 border border-emerald-500/35 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 mb-2">
-            <i data-lucide="qr-code" class="w-3.5 h-3.5"></i>
-            <span>CHECK-IN DIGITAL POR QR CODE (+150 XP)</span>
+    <div class="space-y-4 animate-view">
+      <!-- Breadcrumb + Cabeçalho (Modelo MIEADI) -->
+      <div class="space-y-1.5">
+        <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+          <span>${escapeHTML(cfg.appName)}</span>
+          <i data-lucide="chevron-right" class="w-3 h-3"></i>
+          <span class="text-slate-300">Frequência & QR Code</span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="qr-code" class="w-6 h-6 text-emerald-400"></i>
+              <span>Controle de Frequência por QR Code</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Check-in digital vinculado ao culto selecionado • +150 XP por presença registrada
+            </p>
           </div>
-          <h1 class="text-2xl sm:text-3xl font-display font-extrabold text-white">
-            Controle de Frequência por QR Code
-          </h1>
-          <p class="text-xs sm:text-sm text-slate-400 mt-1">
-            Cada voluntário possui um QR Code único de identificação. A frequência no culto é registrada vinculada ao evento selecionado pelo Diretor ou líder autorizado.
-          </p>
-        </div>
 
-        <div class="flex flex-wrap items-center gap-2.5">
-          ${canMark ? `
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
             <button
-              onclick="openScanAttendanceModal()"
-              class="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-sm transition">
-              <i data-lucide="scan-line" class="w-4 h-4"></i>
-              <span>Ativar Câmera QR Frequência</span>
+              type="button"
+              onclick="openQrModal('${myMember.id}')"
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-xs transition">
+              <i data-lucide="qr-code" class="w-3.5 h-3.5 text-amber-400"></i>
+              <span>Meu QR Code</span>
             </button>
-          ` : ''}
-
-          <button
-            onclick="openQrModal('${myMember.id}')"
-            class="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs sm:text-sm border border-slate-700 shadow-sm transition">
-            <i data-lucide="qr-code" class="w-4 h-4 text-amber-400"></i>
-            <span>Exibir Meu QR Code</span>
-          </button>
+            ${canMark ? `
+              <button
+                type="button"
+                onclick="openScanAttendanceModal()"
+                class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs shadow-sm transition">
+                <i data-lucide="scan-line" class="w-4 h-4"></i>
+                <span>Ativar Câmera QR</span>
+              </button>
+            ` : ''}
+          </div>
         </div>
+      </div>
+
+      <!-- 4 KPI Cards Horizontais (Modelo MIEADI) -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        ${[
+          { label: 'Presentes Hoje', val: todayCount, icon: 'user-check', tone: 'bg-emerald-500/15 border-emerald-500/25 text-emerald-400' },
+          { label: 'Total Registros', val: visibleLogs.length, icon: 'clipboard-check', tone: 'bg-blue-500/15 border-blue-500/25 text-blue-400' },
+          { label: 'Equipe Cadastrada', val: state.members.length, icon: 'users', tone: 'bg-amber-500/15 border-amber-500/25 text-amber-400' },
+          { label: 'XP por Presença', val: '+150', icon: 'zap', tone: 'bg-indigo-500/15 border-indigo-500/25 text-indigo-400' }
+        ].map(kpi => `
+          <div class="rounded-2xl p-3.5 bg-slate-900/65 border border-slate-800/90 flex items-center justify-between gap-2">
+            <div>
+              <span class="block text-[11px] font-medium text-slate-400">${kpi.label}</span>
+              <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${kpi.val}</span>
+            </div>
+            <span class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${kpi.tone}">
+              <i data-lucide="${kpi.icon}" class="w-4 h-4"></i>
+            </span>
+          </div>
+        `).join('')}
       </div>
 
       <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
@@ -10374,36 +10525,42 @@ function renderReportsAndCanteenTab() {
   if (!canManage) {
     return renderMyAreaTab();
   }
+  const cfg = getSystemConfig();
 
   return `
-    <div class="space-y-6 animate-view">
-      <!-- Top Action Banner -->
-      <div class="glass-panel rounded-3xl p-5 sm:p-6 border border-slate-800 relative overflow-hidden bg-slate-900/60 shadow">
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div class="space-y-4 animate-view">
+      <!-- Breadcrumb + Cabeçalho (Modelo MIEADI) -->
+      <div class="space-y-1.5">
+        <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+          <span>${escapeHTML(cfg.appName)}</span>
+          <i data-lucide="chevron-right" class="w-3 h-3"></i>
+          <span class="text-slate-300">Relatórios & Cantina</span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-bold bg-amber-500/15 text-amber-300 border border-amber-500/30 mb-2">
-              <i data-lucide="file-spreadsheet" class="w-3.5 h-3.5"></i>
-              <span>CENTRAL OFICIAL DE RELATÓRIOS & CANTINA</span>
-            </div>
-            <h1 class="text-2xl sm:text-3xl font-display font-extrabold text-white">
-              Relatórios Oficiais & Lista da Cantina
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="file-spreadsheet" class="w-6 h-6 text-amber-400"></i>
+              <span>Relatórios Oficiais & Lista da Cantina</span>
             </h1>
-            <p class="text-xs sm:text-sm text-slate-400 mt-1">
-              Gere e imprima em PDF ou exporte em Excel a Lista da Cantina com assinatura e o Relatório de Frequência do Culto.
+            <p class="text-xs text-slate-400 mt-0.5">
+              Gere e imprima em PDF ou exporte em Excel a Lista da Cantina com assinatura e o Relatório de Frequência
             </p>
           </div>
-          <div class="flex flex-wrap items-center gap-2.5">
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
             <button
+              type="button"
               onclick="exportCanteenReportPDF()"
-              class="px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs sm:text-sm shadow-sm flex items-center gap-2 transition">
-              <i data-lucide="file-text" class="w-4 h-4"></i>
-              <span>Imprimir Lista Cantina</span>
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
+              <i data-lucide="file-text" class="w-3.5 h-3.5"></i>
+              <span>PDF Cantina</span>
             </button>
             <button
+              type="button"
               onclick="exportAttendanceReportPDF()"
-              class="px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-sm flex items-center gap-2 transition">
-              <i data-lucide="clipboard-check" class="w-4 h-4"></i>
-              <span>Imprimir Relatório Frequência</span>
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs shadow-sm transition">
+              <i data-lucide="clipboard-check" class="w-3.5 h-3.5"></i>
+              <span>PDF Frequência</span>
             </button>
           </div>
         </div>
@@ -12408,6 +12565,18 @@ function openContentItemModal(itemId = null) {
   document.getElementById('content-item-status').value = item ? (item.status || 'idea') : 'idea';
   document.getElementById('content-item-notes').value = item ? (item.notes || '') : '';
 
+  const channelEl = document.getElementById('content-item-channel');
+  if (channelEl) channelEl.value = item ? (item.channel || 'Instagram Reels') : 'Instagram Reels';
+  const linkEl = document.getElementById('content-item-link');
+  if (linkEl) linkEl.value = item ? (item.link || '') : '';
+
+  const schedSel = document.getElementById('content-item-schedule');
+  if (schedSel) {
+    schedSel.innerHTML = `<option value="">-- Geral / Sem culto específico --</option>` + (state.schedules || []).map(s =>
+      `<option value="${s.id}" ${item && item.scheduleId === s.id ? 'selected' : ''}>${formatDateBR(s.date).short} — ${escapeHTML(s.title)}</option>`
+    ).join('');
+  }
+
   const ownerSel = document.getElementById('content-item-owner');
   if (ownerSel) {
     const sorted = sortItemsByCriteria(state.members, 'name_asc', m => m.name);
@@ -12430,6 +12599,9 @@ function handleSaveContentItem(e) {
   const date = document.getElementById('content-item-date').value;
   const ownerId = document.getElementById('content-item-owner').value;
   const status = document.getElementById('content-item-status').value || 'idea';
+  const scheduleId = document.getElementById('content-item-schedule')?.value || '';
+  const channel = document.getElementById('content-item-channel')?.value || 'Instagram Reels';
+  const link = (document.getElementById('content-item-link')?.value || '').trim();
   const notes = document.getElementById('content-item-notes').value.trim();
 
   if (!title) return;
@@ -12437,7 +12609,7 @@ function handleSaveContentItem(e) {
   if (id) {
     const existing = state.contentMap.find(c => c.id === id);
     if (existing) {
-      Object.assign(existing, { title, format, date, ownerId, status, notes, updatedAt: new Date().toISOString() });
+      Object.assign(existing, { title, format, date, ownerId, status, scheduleId, channel, link, notes, updatedAt: new Date().toISOString() });
     }
     showToast(`Conteúdo "${title}" atualizado!`, 'emerald');
   } else {
@@ -12448,6 +12620,9 @@ function handleSaveContentItem(e) {
       date,
       ownerId,
       status,
+      scheduleId,
+      channel,
+      link,
       notes,
       createdAt: new Date().toISOString()
     });
@@ -12457,6 +12632,107 @@ function handleSaveContentItem(e) {
   saveData();
   closeContentItemModal();
   renderApp();
+}
+
+function setContentItemStatus(itemId, nextStatus) {
+  const item = (state.contentMap || []).find(c => c.id === itemId);
+  if (!item) return;
+  item.status = nextStatus;
+  item.updatedAt = new Date().toISOString();
+  saveData();
+  renderApp();
+}
+
+function applyDefaultWorshipContentTemplate() {
+  if (!Array.isArray(state.contentMap)) state.contentMap = [];
+  const targetSched = state.schedules.find(s => s.id === state.contentScheduleFilter)
+    || state.schedules.find(s => s.id === state.selectedScheduleId)
+    || state.schedules[0]
+    || null;
+  const baseDate = targetSched?.date || getTodayIsoLocal();
+  const schedLabel = targetSched ? targetSched.title : 'Culto';
+  const schedId = targetSched ? targetSched.id : '';
+
+  const templateItems = [
+    {
+      title: `Stories Bastidores & Chegada — ${schedLabel}`,
+      format: 'Stories',
+      channel: 'Instagram Stories',
+      notes: 'Mostrar equipe montando câmeras, passagem de som, telão e boas-vindas aos irmãos.'
+    },
+    {
+      title: `Stories Louvor & Adoração — ${schedLabel}`,
+      format: 'Stories',
+      channel: 'Instagram Stories',
+      notes: 'Captar 3 a 4 sequências verticais do louvor com áudio limpo e reação da igreja.'
+    },
+    {
+      title: `Stories Palavra & Frase de Impacto — ${schedLabel}`,
+      format: 'Stories',
+      channel: 'Instagram Stories',
+      notes: 'Registrar trecho marcante da pregação + texto bíblico principal na tela.'
+    },
+    {
+      title: `Reels Resumo 48h — ${schedLabel}`,
+      format: 'Reels / Vídeo Vertical',
+      channel: 'Instagram Reels',
+      notes: 'Edição dinâmica (30-45s) com melhores momentos do louvor, altar e ministração da palavra.'
+    },
+    {
+      title: `Carrossel de Fotos Oficiais — ${schedLabel}`,
+      format: 'Carrossel / Post',
+      channel: 'Instagram Feed',
+      notes: 'Seleção das 8 melhores fotos tratadas (capa de impacto + louvor + palavra + comunhão).'
+    }
+  ];
+
+  const baseTs = Date.now();
+  templateItems.reverse().forEach((tpl, idx) => {
+    state.contentMap.unshift({
+      id: `cnt_${baseTs}_${idx}`,
+      title: tpl.title,
+      format: tpl.format,
+      channel: tpl.channel,
+      date: baseDate,
+      ownerId: '',
+      status: 'idea',
+      scheduleId: schedId,
+      link: '',
+      notes: tpl.notes,
+      createdAt: new Date().toISOString()
+    });
+  });
+
+  saveData();
+  renderApp();
+  showToast(`Pacote padrão de 5 entregas criado para "${schedLabel}"!`, 'emerald');
+}
+
+function shareContentMapWhatsApp() {
+  const items = Array.isArray(state.contentMap) ? state.contentMap : [];
+  const filtered = items.filter(i => {
+    const matchSched = !state.contentScheduleFilter || state.contentScheduleFilter === 'all' || i.scheduleId === state.contentScheduleFilter;
+    const matchStatus = !state.contentStatusFilter || state.contentStatusFilter === 'all' || (i.status || 'idea') === state.contentStatusFilter;
+    return matchSched && matchStatus;
+  });
+
+  if (filtered.length === 0) {
+    showToast('Nenhuma pauta para enviar no WhatsApp.', 'amber');
+    return;
+  }
+
+  const labels = { idea: '💡 Ideia', production: '🎬 Em Produção', approved: '✅ Aprovado', published: '🚀 Publicado' };
+  const lines = [
+    `📋 *MAPA DE CONTEÚDO — ${getSystemConfig().appName}*`,
+    `Total de pautas: ${filtered.length}`,
+    '',
+    ...filtered.map((item, idx) => {
+      const owner = item.ownerId ? getMemberById(item.ownerId)?.name : 'A definir';
+      const dateLabel = item.date ? item.date.split('-').reverse().join('/') : 'Sem data';
+      return `*${idx + 1}. ${item.title}*\n   ${labels[item.status] || '💡 Ideia'} • ${item.channel || item.format}\n   📅 ${dateLabel} • 👤 ${owner}${item.link ? `\n   🔗 ${item.link}` : ''}`;
+    })
+  ];
+  window.open(`https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`, '_blank');
 }
 
 function cycleContentItemStatus(itemId) {
@@ -12487,15 +12763,17 @@ function renderContentAndStoryboardTab() {
   const cfg = getSystemConfig();
 
   const subTab = state.contentTab || 'map';
+  const viewMode = state.contentViewMode || 'grid';
+  const schedFilter = state.contentScheduleFilter || 'all';
   const items = Array.isArray(state.contentMap) ? state.contentMap : [];
   const query = (state.contentSearch || '').toLowerCase().trim();
   const statusFilter = state.contentStatusFilter || 'all';
 
   const statusMeta = {
-    idea: { label: '💡 Ideia / Pauta', cls: 'badge-theme-cyan' },
-    production: { label: '🎬 Em Produção', cls: 'badge-theme-amber' },
-    approved: { label: '✅ Aprovado', cls: 'badge-theme-emerald' },
-    published: { label: '🚀 Publicado', cls: 'badge-theme-purple' }
+    idea: { label: '💡 Ideia / Pauta', short: 'Ideia', cls: 'badge-theme-cyan', colBorder: 'border-cyan-500/30' },
+    production: { label: '🎬 Em Produção', short: 'Produção', cls: 'badge-theme-amber', colBorder: 'border-amber-500/30' },
+    approved: { label: '✅ Aprovado', short: 'Aprovado', cls: 'badge-theme-emerald', colBorder: 'border-emerald-500/30' },
+    published: { label: '🚀 Publicado', short: 'Publicado', cls: 'badge-theme-purple', colBorder: 'border-purple-500/30' }
   };
 
   const countByStatus = {
@@ -12508,17 +12786,98 @@ function renderContentAndStoryboardTab() {
   const filteredItems = items.filter(i => {
     const matchStatus = statusFilter === 'all' || (i.status || 'idea') === statusFilter;
     if (!matchStatus) return false;
+    const matchSched = schedFilter === 'all' || i.scheduleId === schedFilter;
+    if (!matchSched) return false;
     if (!query) return true;
     const owner = i.ownerId ? getMemberById(i.ownerId) : null;
     return (
       (i.title || '').toLowerCase().includes(query) ||
       (i.format || '').toLowerCase().includes(query) ||
+      (i.channel || '').toLowerCase().includes(query) ||
       (i.notes || '').toLowerCase().includes(query) ||
       (owner?.name || '').toLowerCase().includes(query)
     );
   });
 
   const selectedSchedule = state.schedules.find(s => s.id === state.selectedScheduleId) || state.schedules[0] || null;
+
+  const renderContentCard = (item, compact = false) => {
+    const st = statusMeta[item.status] || statusMeta.idea;
+    const owner = item.ownerId ? getMemberById(item.ownerId) : null;
+    const sched = item.scheduleId ? state.schedules.find(s => s.id === item.scheduleId) : null;
+    const dateLabel = item.date ? item.date.split('-').reverse().join('/') : 'Sem data';
+    return `
+      <div class="rounded-2xl ${compact ? 'p-3' : 'p-4'} bg-slate-900/80 border border-slate-800/90 hover:border-slate-700 transition flex flex-col justify-between gap-2.5">
+        <div class="space-y-2">
+          <div class="flex items-start justify-between gap-1.5">
+            <div class="flex flex-wrap items-center gap-1 min-w-0">
+              <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-800 text-slate-200 border border-slate-700 truncate">
+                ${escapeHTML(item.channel || item.format || 'Conteúdo')}
+              </span>
+              ${sched ? `
+                <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-cyan-500/10 text-cyan-300 border border-cyan-500/25 truncate max-w-[140px]">
+                  📅 ${escapeHTML(sched.title)}
+                </span>
+              ` : ''}
+            </div>
+            ${!compact ? `
+              <button
+                type="button"
+                onclick="${canManage ? `cycleContentItemStatus('${item.id}')` : ''}"
+                title="${canManage ? 'Clique para avançar o status' : ''}"
+                class="no-btn-scale px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${st.cls}">
+                ${st.label}
+              </button>
+            ` : ''}
+          </div>
+          <h3 class="${compact ? 'text-xs' : 'text-sm'} font-display font-bold text-white leading-snug">${escapeHTML(item.title)}</h3>
+          ${item.notes ? `<p class="text-[11px] text-slate-300 leading-relaxed whitespace-pre-line ${compact ? 'line-clamp-3' : ''}">${escapeHTML(item.notes)}</p>` : ''}
+          ${item.link ? `
+            <a
+              href="${escapeHTML(item.link)}"
+              target="_blank"
+              rel="noopener noreferrer"
+              class="inline-flex items-center gap-1 text-[11px] font-semibold text-blue-400 hover:text-blue-300 hover:underline">
+              <i data-lucide="external-link" class="w-3 h-3"></i>
+              <span>Abrir arquivo (Drive / Canva)</span>
+            </a>
+          ` : ''}
+        </div>
+
+        <div class="space-y-2 pt-2 border-t border-slate-800/80">
+          <div class="flex items-center justify-between text-[11px] text-slate-400">
+            <span>📅 ${dateLabel}</span>
+            <span class="truncate ml-2">👤 <strong class="text-slate-200">${escapeHTML(owner ? owner.name : 'A definir')}</strong></span>
+          </div>
+          ${canManage ? `
+            <div class="flex items-center gap-1.5">
+              <button
+                type="button"
+                onclick="openContentItemModal('${item.id}')"
+                class="no-btn-scale flex-1 py-1.5 px-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold flex items-center justify-center gap-1 transition">
+                <i data-lucide="pencil" class="w-3 h-3"></i>
+                <span>Editar</span>
+              </button>
+              <button
+                type="button"
+                onclick="cycleContentItemStatus('${item.id}')"
+                title="Avançar para próxima etapa"
+                class="no-btn-scale py-1.5 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-bold transition">
+                ${compact ? 'Mover →' : 'Avançar →'}
+              </button>
+              <button
+                type="button"
+                onclick="deleteContentItem('${item.id}')"
+                title="Excluir pauta"
+                class="no-btn-scale p-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 transition">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+    `;
+  };
 
   return `
     <div class="space-y-5 animate-view">
@@ -12549,7 +12908,7 @@ function renderContentAndStoryboardTab() {
                 class="no-btn-scale px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                   subTab === 'map' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
                 }">
-                📋 Mapa de Conteúdo (${items.length})
+                📋 Mapa (${items.length})
               </button>
               <button
                 type="button"
@@ -12557,18 +12916,38 @@ function renderContentAndStoryboardTab() {
                 class="no-btn-scale px-3 py-1.5 rounded-lg text-xs font-bold transition ${
                   subTab === 'storyboard' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
                 }">
-                🎬 Storyboard de Culto
+                🎬 Storyboard
               </button>
             </div>
 
-            ${subTab === 'map' && canManage ? `
-              <button
-                type="button"
-                onclick="openContentItemModal()"
-                class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
-                <i data-lucide="plus" class="w-4 h-4"></i>
-                <span>Novo Conteúdo</span>
-              </button>
+            ${subTab === 'map' ? `
+              ${items.length > 0 ? `
+                <button
+                  type="button"
+                  onclick="shareContentMapWhatsApp()"
+                  title="Enviar pautas no WhatsApp"
+                  class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm transition">
+                  <i data-lucide="send" class="w-3.5 h-3.5"></i>
+                  <span class="hidden sm:inline">WhatsApp</span>
+                </button>
+              ` : ''}
+              ${canManage ? `
+                <button
+                  type="button"
+                  onclick="applyDefaultWorshipContentTemplate()"
+                  title="Criar automaticamente o pacote padrão de 5 entregas de cobertura de culto"
+                  class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/35 font-bold text-xs transition">
+                  <i data-lucide="sparkles" class="w-3.5 h-3.5"></i>
+                  <span>Modelo de Culto</span>
+                </button>
+                <button
+                  type="button"
+                  onclick="openContentItemModal()"
+                  class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
+                  <i data-lucide="plus" class="w-4 h-4"></i>
+                  <span>Novo Conteúdo</span>
+                </button>
+              ` : ''}
             ` : ''}
           </div>
         </div>
@@ -12602,92 +12981,89 @@ function renderContentAndStoryboardTab() {
           `).join('')}
         </div>
 
-        <!-- Filtros e Busca do Mapa de Conteúdo -->
+        <!-- Filtros, Busca e Toggle Grade/Kanban -->
         <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center">
-          <div class="md:col-span-8 relative">
+          <div class="md:col-span-5 relative">
             <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
             <input
               id="content-search-input"
               type="text"
               value="${escapeHTML(state.contentSearch || '')}"
               oninput="setContentSearch(this.value)"
-              placeholder="Buscar conteúdo por título, formato, responsável ou legenda..."
+              placeholder="Buscar pauta, canal, responsável ou roteiro..."
               class="w-full bg-slate-950/90 border border-slate-800 focus:border-amber-500/60 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none" />
           </div>
-          <div class="md:col-span-4">
+          <div class="md:col-span-3">
+            <select
+              onchange="state.contentScheduleFilter = this.value; renderApp();"
+              class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none">
+              <option value="all" ${schedFilter === 'all' ? 'selected' : ''}>Todos os Cultos</option>
+              ${(state.schedules || []).map(s => `
+                <option value="${s.id}" ${schedFilter === s.id ? 'selected' : ''}>${formatDateBR(s.date).short} — ${escapeHTML(s.title)}</option>
+              `).join('')}
+            </select>
+          </div>
+          <div class="md:col-span-2">
             <select
               onchange="setContentStatusFilter(this.value)"
               class="w-full bg-slate-950/90 border border-slate-800 rounded-xl px-3 py-2 text-xs text-slate-200 focus:outline-none">
-              <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>Todos os Status</option>
-              <option value="idea" ${statusFilter === 'idea' ? 'selected' : ''}>💡 Ideia / Pauta</option>
-              <option value="production" ${statusFilter === 'production' ? 'selected' : ''}>🎬 Em Produção</option>
+              <option value="all" ${statusFilter === 'all' ? 'selected' : ''}>Todos Status</option>
+              <option value="idea" ${statusFilter === 'idea' ? 'selected' : ''}>💡 Ideia</option>
+              <option value="production" ${statusFilter === 'production' ? 'selected' : ''}>🎬 Produção</option>
               <option value="approved" ${statusFilter === 'approved' ? 'selected' : ''}>✅ Aprovado</option>
               <option value="published" ${statusFilter === 'published' ? 'selected' : ''}>🚀 Publicado</option>
             </select>
           </div>
+          <div class="md:col-span-2 flex justify-end">
+            <div class="inline-flex items-center rounded-xl bg-slate-950/90 border border-slate-800 p-0.5 w-full sm:w-auto justify-center">
+              <button
+                type="button"
+                onclick="state.contentViewMode = 'grid'; renderApp();"
+                title="Visualização em Grade"
+                class="no-btn-scale flex-1 sm:flex-none px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition ${viewMode === 'grid' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'}">
+                <i data-lucide="layout-grid" class="w-3.5 h-3.5"></i>
+                <span>Grade</span>
+              </button>
+              <button
+                type="button"
+                onclick="state.contentViewMode = 'kanban'; renderApp();"
+                title="Visualização Kanban por Status"
+                class="no-btn-scale flex-1 sm:flex-none px-2.5 py-1.5 rounded-lg text-[11px] font-bold flex items-center justify-center gap-1 transition ${viewMode === 'kanban' ? 'bg-blue-600 text-white shadow' : 'text-slate-400 hover:text-white'}">
+                <i data-lucide="columns-3" class="w-3.5 h-3.5"></i>
+                <span>Kanban</span>
+              </button>
+            </div>
+          </div>
         </div>
 
-        <!-- Grade de Itens do Mapa de Conteúdo -->
-        ${filteredItems.length > 0 ? `
-          <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-            ${filteredItems.map(item => {
-              const st = statusMeta[item.status] || statusMeta.idea;
-              const owner = item.ownerId ? getMemberById(item.ownerId) : null;
-              const dateLabel = item.date ? item.date.split('-').reverse().join('/') : 'Sem data';
-              return `
-                <div class="rounded-2xl p-4 bg-slate-900/75 border border-slate-800/90 hover:border-slate-700 transition flex flex-col justify-between gap-3">
-                  <div class="space-y-2">
-                    <div class="flex items-start justify-between gap-2">
-                      <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-800 text-slate-200 border border-slate-700 truncate">
-                        ${escapeHTML(item.format || 'Conteúdo')}
-                      </span>
-                      <button
-                        type="button"
-                        onclick="${canManage ? `cycleContentItemStatus('${item.id}')` : ''}"
-                        title="${canManage ? 'Clique para avançar o status' : ''}"
-                        class="no-btn-scale px-2 py-0.5 rounded-full text-[10px] font-bold shrink-0 ${st.cls}">
-                        ${st.label}
-                      </button>
+        <!-- Conteúdo: Grade OU Kanban -->
+        ${filteredItems.length > 0 ? (
+          viewMode === 'kanban' ? `
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3.5 items-start">
+              ${['idea', 'production', 'approved', 'published'].map(colKey => {
+                const colMeta = statusMeta[colKey];
+                const colItems = filteredItems.filter(i => (i.status || 'idea') === colKey);
+                return `
+                  <div class="glass-panel rounded-2xl p-3 border ${colMeta.colBorder} space-y-2.5">
+                    <div class="flex items-center justify-between px-1 pb-2 border-b border-slate-800/80">
+                      <span class="text-xs font-display font-extrabold text-white">${colMeta.label}</span>
+                      <span class="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300">${colItems.length}</span>
                     </div>
-                    <h3 class="text-sm font-display font-bold text-white leading-snug">${escapeHTML(item.title)}</h3>
-                    ${item.notes ? `<p class="text-[11px] text-slate-300 leading-relaxed whitespace-pre-line">${escapeHTML(item.notes)}</p>` : ''}
-                  </div>
-
-                  <div class="space-y-2 pt-2 border-t border-slate-800/80">
-                    <div class="flex items-center justify-between text-[11px] text-slate-400">
-                      <span>📅 ${dateLabel}</span>
-                      <span class="truncate ml-2">👤 <strong class="text-slate-200">${escapeHTML(owner ? owner.name : 'A definir')}</strong></span>
+                    <div class="space-y-2.5">
+                      ${colItems.length > 0
+                        ? colItems.map(item => renderContentCard(item, true)).join('')
+                        : `<div class="rounded-xl p-4 border border-dashed border-slate-800 text-center text-[11px] text-slate-500">Nenhuma pauta aqui</div>`}
                     </div>
-                    ${canManage ? `
-                      <div class="flex items-center gap-1.5">
-                        <button
-                          type="button"
-                          onclick="openContentItemModal('${item.id}')"
-                          class="no-btn-scale flex-1 py-1.5 px-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-[11px] font-semibold flex items-center justify-center gap-1 transition">
-                          <i data-lucide="pencil" class="w-3 h-3"></i>
-                          <span>Editar</span>
-                        </button>
-                        <button
-                          type="button"
-                          onclick="cycleContentItemStatus('${item.id}')"
-                          class="no-btn-scale py-1.5 px-2.5 rounded-xl bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/35 text-[11px] font-bold transition">
-                          Avançar Status →
-                        </button>
-                        <button
-                          type="button"
-                          onclick="deleteContentItem('${item.id}')"
-                          title="Excluir pauta"
-                          class="no-btn-scale p-1.5 rounded-xl bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 border border-rose-500/25 transition">
-                          <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
-                        </button>
-                      </div>
-                    ` : ''}
                   </div>
-                </div>
-              `;
-            }).join('')}
-          </div>
-        ` : `
+                `;
+              }).join('')}
+            </div>
+          ` : `
+            <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+              ${filteredItems.map(item => renderContentCard(item, false)).join('')}
+            </div>
+          `
+        ) : `
           <div class="glass-panel rounded-2xl p-8 text-center border border-slate-800 space-y-3">
             <div class="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-400 flex items-center justify-center mx-auto">
               <i data-lucide="clapperboard" class="w-6 h-6"></i>
@@ -12695,17 +13071,26 @@ function renderContentAndStoryboardTab() {
             <div>
               <h3 class="text-sm font-display font-bold text-white">Mapa de Conteúdo pronto para usar!</h3>
               <p class="text-xs text-slate-400 max-w-md mx-auto mt-1">
-                Cadastre suas pautas de Reels, Posts, Stories, Avisos de Telão e Aftermovies para organizar toda a produção da equipe.
+                Crie uma pauta individual ou clique em <strong>Modelo de Culto</strong> para gerar automaticamente o pacote de 5 entregas da cobertura.
               </p>
             </div>
             ${canManage ? `
-              <button
-                type="button"
-                onclick="openContentItemModal()"
-                class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">
-                <i data-lucide="plus" class="w-4 h-4"></i>
-                <span>Criar Primeira Pauta de Conteúdo</span>
-              </button>
+              <div class="flex flex-wrap items-center justify-center gap-2">
+                <button
+                  type="button"
+                  onclick="applyDefaultWorshipContentTemplate()"
+                  class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-cyan-300 border border-cyan-500/35 font-bold text-xs transition">
+                  <i data-lucide="sparkles" class="w-4 h-4"></i>
+                  <span>Aplicar Modelo de Culto (5 Pautas)</span>
+                </button>
+                <button
+                  type="button"
+                  onclick="openContentItemModal()"
+                  class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">
+                  <i data-lucide="plus" class="w-4 h-4"></i>
+                  <span>Criar Primeira Pauta</span>
+                </button>
+              </div>
             ` : ''}
           </div>
         `}
@@ -12871,6 +13256,191 @@ function renderApp() {
     window.lucide.createIcons();
   }
 }
+
+// ============================================================================
+// BUSCA RÁPIDA GLOBAL (CTRL+K / CMD+K — MODELO MIEADI)
+// ============================================================================
+
+function openQuickSearchModal() {
+  const modal = document.getElementById('modal-quick-search');
+  const inp = document.getElementById('quick-search-input');
+  if (!modal) return;
+  modal.classList.remove('hidden');
+  if (inp) {
+    inp.value = '';
+    setTimeout(() => inp.focus(), 20);
+  }
+  renderQuickSearchResults('');
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function closeQuickSearchModal() {
+  document.getElementById('modal-quick-search')?.classList.add('hidden');
+}
+
+function runQuickSearchAction(type, id) {
+  closeQuickSearchModal();
+  if (type === 'tab') {
+    setActiveTab(id);
+  } else if (type === 'member') {
+    state.activeTab = 'members';
+    const m = getMemberById(id);
+    state.memberSearch = m ? m.name : '';
+    if (!state.memberExpandedIds) state.memberExpandedIds = {};
+    state.memberExpandedIds[id] = true;
+    renderApp();
+  } else if (type === 'role') {
+    state.activeTab = 'roles';
+    const r = state.roles.find(x => x.id === id);
+    state.roleSearch = r ? r.name : '';
+    if (!state.roleExpandedIds) state.roleExpandedIds = {};
+    state.roleExpandedIds[id] = true;
+    renderApp();
+  } else if (type === 'schedule') {
+    state.selectedScheduleId = id;
+    setActiveTab('schedules');
+  } else if (type === 'content') {
+    state.contentTab = 'map';
+    setActiveTab('content_studio');
+  }
+}
+
+function renderQuickSearchResults(rawQuery = '') {
+  const box = document.getElementById('quick-search-results');
+  if (!box) return;
+  const q = (rawQuery || '').trim().toLowerCase();
+  const loggedUser = getLoggedInUser();
+  const canManage = isPrivilegedUser(loggedUser);
+  const isDev = isDeveloperUser(loggedUser);
+
+  const tabs = [
+    { id: 'dashboard', label: 'Dashboard Geral', sub: 'Painel em tempo real + Aniversariantes', icon: 'layout-dashboard' },
+    { id: 'ranking', label: 'Destaques & Equipe', sub: 'Ranking, XP e gamificação', icon: 'trophy' },
+    { id: 'schedules', label: 'Escalas & Histórico', sub: 'Cultos ativos e histórico', icon: 'calendar-check-2' },
+    ...(canManage ? [{ id: 'members', label: 'Voluntários', sub: 'Equipe, credenciais e avaliações', icon: 'users' }] : []),
+    { id: 'roles', label: 'Funções & Estações', sub: 'Estrutura operacional da mídia', icon: 'layers' },
+    { id: 'content_studio', label: 'Conteúdo & Storyboard', sub: 'Mapa de Conteúdo Kanban + Roteiro de Culto', icon: 'clapperboard' },
+    { id: 'attendance', label: 'Frequência & QR', sub: 'Presenças em tempo real e scanner', icon: 'qr-code' },
+    ...(canManage ? [{ id: 'reports', label: 'Relatórios & Cantina', sub: 'PDFs e listas oficiais', icon: 'file-spreadsheet' }] : []),
+    { id: 'my_area', label: 'Meu Perfil & Credencial', sub: 'Minhas escalas e QR pessoal', icon: 'smartphone' },
+    ...(isDev ? [{ id: 'system_settings', label: 'Config. Sistema (Dev)', sub: 'Personalização, OAuth e Auditoria', icon: 'settings' }] : [])
+  ].filter(t => !q || t.label.toLowerCase().includes(q) || t.sub.toLowerCase().includes(q));
+
+  const matchedMembers = q && canManage
+    ? state.members.filter(m =>
+        (m.name || '').toLowerCase().includes(q) ||
+        (m.nickname || '').toLowerCase().includes(q) ||
+        (m.congregation || '').toLowerCase().includes(q)
+      ).slice(0, 5)
+    : [];
+
+  const matchedRoles = q
+    ? state.roles.filter(r =>
+        (r.name || '').toLowerCase().includes(q) ||
+        (r.station || '').toLowerCase().includes(q)
+      ).slice(0, 4)
+    : [];
+
+  const matchedSchedules = q
+    ? state.schedules.filter(s =>
+        (s.title || '').toLowerCase().includes(q) ||
+        (s.date || '').includes(q)
+      ).slice(0, 4)
+    : [];
+
+  let html = '';
+
+  if (tabs.length > 0) {
+    html += `<div class="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Módulos do Sistema</div>`;
+    html += tabs.map(t => `
+      <button
+        type="button"
+        onclick="runQuickSearchAction('tab', '${t.id}')"
+        class="no-btn-scale w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-800/90 text-left transition">
+        <span class="w-8 h-8 rounded-lg bg-slate-800 border border-slate-700 text-amber-400 flex items-center justify-center shrink-0">
+          <i data-lucide="${t.icon}" class="w-4 h-4"></i>
+        </span>
+        <div class="min-w-0 flex-1">
+          <div class="text-xs font-bold text-white truncate">${escapeHTML(t.label)}</div>
+          <div class="text-[11px] text-slate-400 truncate">${escapeHTML(t.sub)}</div>
+        </div>
+      </button>
+    `).join('');
+  }
+
+  if (matchedMembers.length > 0) {
+    html += `<div class="px-2 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Voluntários</div>`;
+    html += matchedMembers.map(m => `
+      <button
+        type="button"
+        onclick="runQuickSearchAction('member', '${m.id}')"
+        class="no-btn-scale w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-800/90 text-left transition">
+        ${renderMemberAvatar(m, 'w-8 h-8 rounded-full text-[11px]', false)}
+        <div class="min-w-0 flex-1">
+          <div class="text-xs font-bold text-white truncate">${escapeHTML(m.name)}</div>
+          <div class="text-[11px] text-slate-400 truncate">${escapeHTML(m.congregation || m.title || 'Voluntário')}</div>
+        </div>
+      </button>
+    `).join('');
+  }
+
+  if (matchedRoles.length > 0) {
+    html += `<div class="px-2 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Funções</div>`;
+    html += matchedRoles.map(r => `
+      <button
+        type="button"
+        onclick="runQuickSearchAction('role', '${r.id}')"
+        class="no-btn-scale w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-800/90 text-left transition">
+        <span class="w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 ${r.badgeClass}">
+          <i data-lucide="${r.icon || inferRoleIcon(r)}" class="w-4 h-4"></i>
+        </span>
+        <div class="min-w-0 flex-1">
+          <div class="text-xs font-bold text-white truncate">${escapeHTML(r.name)}</div>
+          <div class="text-[11px] text-slate-400 truncate">📍 ${escapeHTML(r.station || 'Templo Sede')}</div>
+        </div>
+      </button>
+    `).join('');
+  }
+
+  if (matchedSchedules.length > 0) {
+    html += `<div class="px-2 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">Escalas & Cultos</div>`;
+    html += matchedSchedules.map(s => `
+      <button
+        type="button"
+        onclick="runQuickSearchAction('schedule', '${s.id}')"
+        class="no-btn-scale w-full flex items-center gap-3 px-3 py-2 rounded-xl hover:bg-slate-800/90 text-left transition">
+        <span class="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/30 text-cyan-300 flex items-center justify-center shrink-0">
+          <i data-lucide="calendar" class="w-4 h-4"></i>
+        </span>
+        <div class="min-w-0 flex-1">
+          <div class="text-xs font-bold text-white truncate">${escapeHTML(s.title)}</div>
+          <div class="text-[11px] text-slate-400 truncate">${formatDateBR(s.date).full}</div>
+        </div>
+      </button>
+    `).join('');
+  }
+
+  if (!html) {
+    html = `<div class="py-8 text-center text-xs text-slate-400">Nenhum resultado encontrado para "${escapeHTML(rawQuery)}".</div>`;
+  }
+
+  box.innerHTML = html;
+  if (window.lucide) window.lucide.createIcons();
+}
+
+document.addEventListener('keydown', (e) => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    const modal = document.getElementById('modal-quick-search');
+    if (modal && !modal.classList.contains('hidden')) {
+      closeQuickSearchModal();
+    } else {
+      openQuickSearchModal();
+    }
+  } else if (e.key === 'Escape') {
+    closeQuickSearchModal();
+  }
+});
 
 window.addEventListener('DOMContentLoaded', () => {
   applyTheme(state.theme);

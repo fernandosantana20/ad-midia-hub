@@ -283,14 +283,55 @@ export default async function handler(req, res) {
         return res.status(413).json({ ok: false, error: 'Payload excede limite seguro de 5MB' });
       }
 
+      // Ler estado atual para controle de versão otimista + trilha de auditoria
+      let currentState = null;
+      try {
+        if (hasBlobToken) currentState = await readFromVercelBlob();
+        else if (redisCfg) currentState = await readFromRedis(redisCfg);
+        else if (ghCfg) currentState = await readFromGitHub(ghCfg);
+        else currentState = await readFromTmp();
+      } catch (_) {}
+
+      const currentVersion = Number(currentState?.version) || 0;
+      const expectedVersion = typeof body.expectedVersion === 'number' ? body.expectedVersion : null;
+      if (expectedVersion !== null && expectedVersion > 0 && currentVersion > expectedVersion && !body.forceOverwrite) {
+        return res.status(409).json({
+          ok: false,
+          conflict: true,
+          currentVersion,
+          updatedAt: currentState?.updatedAt || null,
+          updatedBy: currentState?.updatedBy || 'outro usuário',
+          error: 'Conflito de versão: outro líder salvou alterações mais recentes.'
+        });
+      }
+
+      const nextVersion = currentVersion + 1;
+      const nowIso = new Date().toISOString();
+      const actor = typeof body.updatedBy === 'string' ? body.updatedBy.slice(0, 120) : 'system';
+      const prevAudit = Array.isArray(currentState?.auditLog) ? currentState.auditLog : [];
+      const nextAudit = [
+        {
+          version: nextVersion,
+          at: nowIso,
+          by: actor,
+          membersCount: body.members.length,
+          rolesCount: body.roles.length,
+          schedulesCount: Array.isArray(body.schedules) ? body.schedules.length : 0,
+          contentCount: Array.isArray(body.contentMap) ? body.contentMap.length : 0
+        },
+        ...prevAudit
+      ].slice(0, 30);
+
       const payloadToSave = {
+        version: nextVersion,
         roles: body.roles,
         members: body.members,
         schedules: Array.isArray(body.schedules) ? body.schedules : [],
         contentMap: Array.isArray(body.contentMap) ? body.contentMap : [],
         systemConfig: body.systemConfig && typeof body.systemConfig === 'object' ? body.systemConfig : undefined,
-        updatedAt: new Date().toISOString(),
-        updatedBy: typeof body.updatedBy === 'string' ? body.updatedBy.slice(0, 120) : 'system'
+        auditLog: nextAudit,
+        updatedAt: nowIso,
+        updatedBy: actor
       };
 
       if (hasBlobToken) {
@@ -298,6 +339,8 @@ export default async function handler(req, res) {
         return res.status(200).json({
           ok: true,
           storageProvider: 'vercel-blob-private',
+          version: nextVersion,
+          auditLog: nextAudit,
           updatedAt: payloadToSave.updatedAt
         });
       }
@@ -308,6 +351,8 @@ export default async function handler(req, res) {
           return res.status(200).json({
             ok: true,
             storageProvider: 'vercel-upstash-redis',
+            version: nextVersion,
+            auditLog: nextAudit,
             updatedAt: payloadToSave.updatedAt
           });
         }
@@ -319,6 +364,8 @@ export default async function handler(req, res) {
           return res.status(200).json({
             ok: true,
             storageProvider: 'github-cloud',
+            version: nextVersion,
+            auditLog: nextAudit,
             updatedAt: payloadToSave.updatedAt
           });
         }
@@ -328,6 +375,8 @@ export default async function handler(req, res) {
       return res.status(200).json({
         ok: true,
         storageProvider: 'vercel-ephemeral',
+        version: nextVersion,
+        auditLog: nextAudit,
         updatedAt: payloadToSave.updatedAt
       });
     } catch (err) {
