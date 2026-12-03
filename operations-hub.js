@@ -912,9 +912,79 @@ function renderDevMasterVaultSection() {
   const base64Photos = (state.members || []).filter(m => String(m.photoUrl || '').startsWith('data:image/')).length;
   const blobPhotos = (state.members || []).filter(m => String(m.photoUrl || '').startsWith('/api/upload')).length;
   const approxKb = Math.round((JSON.stringify({ r: state.roles, m: state.members, s: state.schedules, c: state.contentMap }).length) / 1024);
+  const cfg = getSystemConfig();
+  const fontOptsHtml = (selected, includeInherit = false) => {
+    const inheritOpt = includeInherit
+      ? `<option value="inherit" ${(!selected || selected === 'inherit') ? 'selected' : ''}>Usar Fonte Global (${escapeHTML(cfg.fontGlobal || 'Roboto')})</option>`
+      : '';
+    return inheritOpt + (typeof AVAILABLE_SYSTEM_FONTS !== 'undefined' ? AVAILABLE_SYSTEM_FONTS : []).map(f =>
+      `<option value="${f.key}" ${selected === f.key ? 'selected' : ''}>${escapeHTML(f.label)}</option>`
+    ).join('');
+  };
 
   return `
     <div class="space-y-5">
+      <!-- TIPOGRAFIA & FONTES DO SISTEMA (GLOBAL + POR PARTE — EXCLUSIVO DEV) -->
+      <div class="glass-panel rounded-3xl p-5 sm:p-6 border border-indigo-500/35 space-y-4">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
+          <div>
+            <h2 class="text-base sm:text-lg font-display font-extrabold text-white flex items-center gap-2">
+              <i data-lucide="type" class="w-5 h-5 text-indigo-400"></i>
+              <span>Configuração de Fontes (Global &amp; Por Parte)</span>
+            </h2>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Altere a fonte de todo o sistema ou personalize separadamente Títulos, Textos, Botões e Menu Lateral.
+            </p>
+          </div>
+          <button
+            type="button"
+            onclick="resetDevFontsToRoboto()"
+            class="no-btn-scale px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition shrink-0">
+            Restaurar Roboto
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-amber-300 mb-1">🌐 Todo o Sistema (Global)</label>
+            <select onchange="updateDevFontSetting('fontGlobal', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white font-semibold">
+              ${fontOptsHtml(cfg.fontGlobal || 'Roboto', false)}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-300 mb-1">📰 Títulos &amp; Cabeçalhos</label>
+            <select onchange="updateDevFontSetting('fontHeadings', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              ${fontOptsHtml(cfg.fontHeadings || 'inherit', true)}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-300 mb-1">📝 Textos &amp; Telas</label>
+            <select onchange="updateDevFontSetting('fontBody', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              ${fontOptsHtml(cfg.fontBody || 'inherit', true)}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-300 mb-1">🔘 Botões</label>
+            <select onchange="updateDevFontSetting('fontButtons', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              ${fontOptsHtml(cfg.fontButtons || 'inherit', true)}
+            </select>
+          </div>
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-300 mb-1">🧭 Menu Lateral</label>
+            <select onchange="updateDevFontSetting('fontSidebar', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white">
+              ${fontOptsHtml(cfg.fontSidebar || 'inherit', true)}
+            </select>
+          </div>
+        </div>
+
+        <div class="p-3.5 rounded-2xl bg-slate-950/75 border border-slate-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h4 class="text-sm font-display font-extrabold text-white">Prévia de Título — AD Mídia Hub</h4>
+            <p class="text-xs text-slate-400">Exemplo de leitura de parágrafo, datas e descrições nas telas do sistema.</p>
+          </div>
+          <button type="button" class="no-btn-scale px-4 py-2 rounded-xl bg-amber-500 text-slate-950 font-bold text-xs shrink-0">Prévia de Botão</button>
+        </div>
+      </div>
       <!-- COFRE MASTER DE ACESSOS & SENHAS (EXCLUSIVO DEV) -->
       <div class="glass-panel rounded-3xl p-5 sm:p-6 border border-emerald-500/35 space-y-4">
         <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800">
@@ -1044,6 +1114,138 @@ function renderDevMasterVaultSection() {
             </div>
           `}
         </div>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// FILA DE APROVAÇÃO DE NOVOS CADASTROS (DESENVOLVEDOR, DIRETOR OU LÍDER)
+// ============================================================================
+
+function approvePendingRegistration(reqId) {
+  const logged = getLoggedInUser();
+  if (!isPrivilegedUser(logged)) {
+    showToast('Apenas o Desenvolvedor, Diretor ou Líder podem aprovar novos cadastros.', 'rose');
+    return;
+  }
+  const list = Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [];
+  const req = list.find(r => r.id === reqId);
+  if (!req) return;
+
+  const newId = 'm_' + Date.now();
+  const slug = (req.name || 'USER').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'USER';
+  const nextCardNum = `ADM-${String((state.members || []).length + 1).padStart(4, '0')}`;
+  const newMember = {
+    id: newId,
+    name: req.name,
+    nickname: (req.name || '').split(' ')[0],
+    email: req.email,
+    password: req.password || 'midia123',
+    roleType: 'member',
+    title: 'Voluntário AD Mídia',
+    congregation: req.congregation || 'Templo Sede',
+    phone: req.phone || '',
+    photoUrl: req.photoUrl || '',
+    skills: Array.isArray(req.skills) && req.skills.length > 0 ? req.skills : (state.roles[0] ? [state.roles[0].id] : []),
+    availability: 'Todos os cultos',
+    avatarColor: AVATAR_GRADIENTS[(state.members || []).length % AVATAR_GRADIENTS.length],
+    qrToken: `ADMIDIA-${newId.toUpperCase()}-${slug}`,
+    memberCardNumber: nextCardNum,
+    historyParticipations: 0,
+    bonusXp: 0,
+    starRating: 0,
+    validatedBy: logged.name,
+    attendanceLogs: [],
+    blockedDates: [],
+    roleEvaluations: [],
+    canMarkAttendance: false,
+    active: true,
+    createdAt: new Date().toISOString()
+  };
+
+  state.members.push(newMember);
+  state.pendingRegistrations = list.filter(r => r.id !== reqId);
+  saveData();
+  renderApp();
+  showToast(`✅ ${newMember.name} aprovado(a) e adicionado(a) à equipe de voluntários!`, 'emerald');
+}
+
+function rejectPendingRegistration(reqId) {
+  const logged = getLoggedInUser();
+  if (!isPrivilegedUser(logged)) {
+    showToast('Apenas o Desenvolvedor, Diretor ou Líder podem recusar solicitações.', 'rose');
+    return;
+  }
+  const list = Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [];
+  const req = list.find(r => r.id === reqId);
+  if (!req || !confirm(`Recusar e remover a solicitação de ${req.name}?`)) return;
+  state.pendingRegistrations = list.filter(r => r.id !== reqId);
+  saveData();
+  renderApp();
+  showToast(`Solicitação de ${req.name} recusada.`, 'amber');
+}
+
+function renderPendingRegistrationsPanel() {
+  if (!isPrivilegedUser(getLoggedInUser())) return '';
+  const list = Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [];
+  if (list.length === 0) return '';
+
+  return `
+    <div class="glass-panel rounded-3xl p-4 sm:p-5 border border-amber-500/45 bg-amber-500/5 space-y-3">
+      <div class="flex flex-wrap items-center justify-between gap-2">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-amber-500/20 border border-amber-500/40 text-amber-300 flex items-center justify-center shrink-0">
+            <i data-lucide="user-plus" class="w-4 h-4"></i>
+          </div>
+          <div>
+            <h3 class="text-sm font-display font-extrabold text-white">
+              Solicitações de Cadastro na Lista de Espera (${list.length})
+            </h3>
+            <p class="text-[11px] text-amber-200/80">
+              Novos voluntários aguardando aprovação de Diretor, Líder ou Desenvolvedor para entrar na equipe.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <div class="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        ${list.map(req => `
+          <div class="p-3.5 rounded-2xl bg-slate-900/90 border border-slate-800 flex flex-col justify-between gap-2.5">
+            <div class="space-y-1">
+              <div class="flex items-center justify-between gap-2">
+                <strong class="text-xs sm:text-sm text-white truncate">${escapeHTML(req.name)}</strong>
+                <span class="px-2 py-0.5 rounded-full text-[9px] font-extrabold uppercase bg-amber-500/20 text-amber-300 border border-amber-500/40 shrink-0">
+                  Aguardando
+                </span>
+              </div>
+              <div class="text-[11px] text-emerald-300 truncate">${escapeHTML(req.email)}</div>
+              ${req.phone ? `<div class="text-[11px] text-slate-300">📱 ${escapeHTML(req.phone)}</div>` : ''}
+              <div class="flex flex-wrap gap-1 pt-1">
+                ${(req.skills || []).map(sid => `
+                  <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-800 text-slate-200 border border-slate-700">
+                    ${escapeHTML(getRoleById(sid).shortName)}
+                  </span>
+                `).join('')}
+              </div>
+            </div>
+
+            <div class="flex items-center gap-2 pt-2 border-t border-slate-800">
+              <button
+                type="button"
+                onclick="approvePendingRegistration('${req.id}')"
+                class="no-btn-scale flex-1 py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs transition">
+                ✓ Aprovar Voluntário
+              </button>
+              <button
+                type="button"
+                onclick="rejectPendingRegistration('${req.id}')"
+                class="no-btn-scale py-1.5 px-3 rounded-xl bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/35 font-bold text-xs transition">
+                ✕ Recusar
+              </button>
+            </div>
+          </div>
+        `).join('')}
       </div>
     </div>
   `;

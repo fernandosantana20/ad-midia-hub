@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v75-fonte-roboto-global';
+const CACHE_NAME = 'ad-midia-hub-cache-v76-fontes-dev-aprovacao-cadastro-conteudo-melhorado';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

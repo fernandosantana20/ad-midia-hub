@@ -15,6 +15,7 @@ const STORAGE_KEYS = {
   CONTENT_MAP: 'ad_midia_content_map_v1',
   CONTENT_STUDIO: 'ad_midia_content_studio_v1',
   EQUIPMENTS: 'ad_midia_equipments_v1',
+  PENDING_REGISTRATIONS: 'ad_midia_pending_registrations_v1',
   SESSION_TOKEN: 'ad_midia_session_token_v1'
 };
 
@@ -85,6 +86,11 @@ const DEFAULT_SYSTEM_CONFIG = {
   cardStyle: 'glass', // 'glass' | 'solid' | 'bordered'
   cardRadius: 'lg', // 'sm' | 'md' | 'lg'
   fontScale: 'md', // 'sm' | 'md' | 'lg'
+  fontGlobal: 'Roboto',
+  fontHeadings: 'inherit',
+  fontBody: 'inherit',
+  fontButtons: 'inherit',
+  fontSidebar: 'inherit',
   showCloudBadge: true,
   googleClientId: '706220369539-9vi2bu34abm8eem9rtj8iijlks5sv40j.apps.googleusercontent.com',
   messages: {
@@ -171,6 +177,8 @@ const state = {
   mobileSidebarOpen: false,
   contentStudio: null,
   equipments: [],
+  pendingRegistrations: [],
+  lastSubmittedRegistration: null,
   equipmentSearch: '',
   equipmentStatusFilter: 'all',
   cloudVersion: 0,
@@ -288,6 +296,77 @@ function applyCustomColorVars(hex) {
   }
 }
 
+const AVAILABLE_SYSTEM_FONTS = [
+  { key: 'Roboto', label: 'Roboto (Padrão Limpo)', google: 'Roboto:wght@300;400;500;700;900' },
+  { key: 'Inter', label: 'Inter (Moderna SaaS)', google: 'Inter:wght@300;400;500;600;700;800' },
+  { key: 'Plus Jakarta Sans', label: 'Plus Jakarta Sans (Elegante)', google: 'Plus+Jakarta+Sans:wght@400;500;600;700;800' },
+  { key: 'Poppins', label: 'Poppins (Geométrica)', google: 'Poppins:wght@300;400;500;600;700;800' },
+  { key: 'Montserrat', label: 'Montserrat (Forte / Impacto)', google: 'Montserrat:wght@400;500;600;700;800' },
+  { key: 'Open Sans', label: 'Open Sans (Leitura Clássica)', google: 'Open+Sans:wght@400;500;600;700;800' },
+  { key: 'Lato', label: 'Lato (Suave & Clara)', google: 'Lato:wght@300;400;700;900' },
+  { key: 'DM Sans', label: 'DM Sans (Minimalista)', google: 'DM+Sans:wght@400;500;700' },
+  { key: 'Outfit', label: 'Outfit (Display Moderno)', google: 'Outfit:wght@400;500;600;700;800' },
+  { key: 'System UI', label: 'Fonte Nativa do Sistema', google: '' }
+];
+
+function ensureGoogleFontLoaded(fontKey) {
+  if (typeof document === 'undefined' || !fontKey || fontKey === 'inherit' || fontKey === 'System UI') return;
+  const spec = AVAILABLE_SYSTEM_FONTS.find(f => f.key === fontKey);
+  if (!spec || !spec.google) return;
+  const linkId = 'dyn-gfont-' + fontKey.toLowerCase().replace(/[^a-z0-9]/g, '-');
+  if (document.getElementById(linkId)) return;
+  try {
+    const link = document.createElement('link');
+    link.id = linkId;
+    link.rel = 'stylesheet';
+    link.href = `https://fonts.googleapis.com/css2?family=${spec.google}&display=swap`;
+    document.head?.appendChild(link);
+  } catch (_) {}
+}
+
+function resolveFontStack(fontKey, fallbackVar = null) {
+  if (!fontKey || fontKey === 'inherit') return fallbackVar || "'Roboto', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  if (fontKey === 'System UI') return "-apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif";
+  ensureGoogleFontLoaded(fontKey);
+  return `'${fontKey}', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif`;
+}
+
+function applySystemFonts(cfg) {
+  if (typeof document === 'undefined' || !document.documentElement || !document.documentElement.style) return;
+  const style = document.documentElement.style;
+  if (typeof style.setProperty !== 'function') return;
+  const globalStack = resolveFontStack(cfg.fontGlobal || 'Roboto');
+  style.setProperty('--font-global', globalStack);
+  style.setProperty('--font-headings', resolveFontStack(cfg.fontHeadings, 'var(--font-global)'));
+  style.setProperty('--font-body', resolveFontStack(cfg.fontBody, 'var(--font-global)'));
+  style.setProperty('--font-buttons', resolveFontStack(cfg.fontButtons, 'var(--font-global)'));
+  style.setProperty('--font-sidebar', resolveFontStack(cfg.fontSidebar, 'var(--font-global)'));
+}
+
+function updateDevFontSetting(field, value) {
+  if (!guardDeveloperAction()) return;
+  const cfg = getSystemConfig();
+  cfg[field] = value || (field === 'fontGlobal' ? 'Roboto' : 'inherit');
+  applySystemFonts(cfg);
+  saveData();
+  renderApp();
+  showToast('Fonte atualizada em tempo real!', 'emerald');
+}
+
+function resetDevFontsToRoboto() {
+  if (!guardDeveloperAction()) return;
+  const cfg = getSystemConfig();
+  cfg.fontGlobal = 'Roboto';
+  cfg.fontHeadings = 'inherit';
+  cfg.fontBody = 'inherit';
+  cfg.fontButtons = 'inherit';
+  cfg.fontSidebar = 'inherit';
+  applySystemFonts(cfg);
+  saveData();
+  renderApp();
+  showToast('Todas as fontes restauradas para Roboto!', 'cyan');
+}
+
 function applySystemConfig() {
   const cfg = getSystemConfig();
   if (typeof document === 'undefined') return;
@@ -303,6 +382,7 @@ function applySystemConfig() {
     root.setAttribute('data-font-scale', cfg.fontScale || 'md');
   }
   applyCustomColorVars(cfg.customAccentHex || '#f59e0b');
+  applySystemFonts(cfg);
   try {
     document.title = `${cfg.appName || 'AD MÍDIA HUB'} — ${cfg.churchName || 'Assembleia de Deus'}`;
   } catch (e) {}
@@ -471,6 +551,9 @@ async function syncFromCloud(silent = false) {
         if (Array.isArray(cloudData.equipments)) {
           state.equipments = cloudData.equipments;
         }
+        if (Array.isArray(cloudData.pendingRegistrations)) {
+          state.pendingRegistrations = cloudData.pendingRegistrations;
+        }
         if (typeof cloudData.version === 'number') state.cloudVersion = cloudData.version;
         if (Array.isArray(cloudData.auditLog)) state.cloudAuditLog = cloudData.auditLog;
         if (cloudData.systemConfig && typeof cloudData.systemConfig === 'object') {
@@ -516,6 +599,7 @@ async function pushToCloud(forceOverwrite = false) {
     contentMap: Array.isArray(state.contentMap) ? state.contentMap : [],
     contentStudio: getContentStudio(),
     equipments: Array.isArray(state.equipments) ? state.equipments : [],
+    pendingRegistrations: Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [],
     systemConfig: getSystemConfig(),
     updatedAt: nowIso,
     updatedBy: actorLabel
@@ -947,6 +1031,7 @@ function loadData() {
     const savedContentMap = localStorage.getItem(STORAGE_KEYS.CONTENT_MAP);
     const savedContentStudio = localStorage.getItem(STORAGE_KEYS.CONTENT_STUDIO);
     const savedEquipments = localStorage.getItem(STORAGE_KEYS.EQUIPMENTS);
+    const savedPendingRegs = localStorage.getItem(STORAGE_KEYS.PENDING_REGISTRATIONS);
     const savedSystemConfig = localStorage.getItem(STORAGE_KEYS.SYSTEM_CONFIG);
 
     state.roles = savedRoles ? JSON.parse(savedRoles) : [...window.MEDIA_ROLES];
@@ -955,6 +1040,7 @@ function loadData() {
     state.contentMap = savedContentMap ? JSON.parse(savedContentMap) : [];
     state.contentStudio = savedContentStudio ? mergeContentStudio(JSON.parse(savedContentStudio)) : mergeContentStudio(null);
     state.equipments = savedEquipments ? JSON.parse(savedEquipments) : getDefaultEquipmentsSeed();
+    state.pendingRegistrations = savedPendingRegs ? JSON.parse(savedPendingRegs) : [];
     state.systemConfig = savedSystemConfig ? mergeSystemConfig(JSON.parse(savedSystemConfig)) : mergeSystemConfig(null);
 
     if (!localStorage.getItem(STORAGE_KEYS.THEME) && state.systemConfig.defaultTheme) {
@@ -980,6 +1066,7 @@ function saveLocalCacheOnly() {
   localStorage.setItem(STORAGE_KEYS.CONTENT_MAP, JSON.stringify(Array.isArray(state.contentMap) ? state.contentMap : []));
   localStorage.setItem(STORAGE_KEYS.CONTENT_STUDIO, JSON.stringify(getContentStudio()));
   localStorage.setItem(STORAGE_KEYS.EQUIPMENTS, JSON.stringify(Array.isArray(state.equipments) ? state.equipments : []));
+  localStorage.setItem(STORAGE_KEYS.PENDING_REGISTRATIONS, JSON.stringify(Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : []));
   localStorage.setItem(STORAGE_KEYS.SYSTEM_CONFIG, JSON.stringify(getSystemConfig()));
   localStorage.setItem(STORAGE_KEYS.MODE, state.mode);
   localStorage.setItem(STORAGE_KEYS.ACTIVE_MEMBER, state.activeMemberId);
@@ -1148,7 +1235,14 @@ async function handleGmailLogin(e) {
   }
 
   if (!matchedMember) {
-    showToast('Este Gmail ainda não está cadastrado. Preencha seu cadastro abaixo ou peça ao Diretor.', 'amber');
+    const pendingReq = (state.pendingRegistrations || []).find(p => (p.email || '').toLowerCase().trim() === email);
+    if (pendingReq) {
+      state.lastSubmittedRegistration = pendingReq;
+      renderApp();
+      showToast('⏳ Seu cadastro está na lista de espera aguardando aprovação da liderança (Diretor, Líder ou Desenvolvedor).', 'amber');
+      return;
+    }
+    showToast('Este Gmail ainda não está cadastrado. Envie sua solicitação de cadastro abaixo para aprovação da liderança.', 'amber');
     toggleLoginRegisterView(true, email);
     return;
   }
@@ -1255,38 +1349,28 @@ async function handleGoogleCredentialResponse(response) {
       saveData();
     }
   } else {
-    // Novo usuário entrando pela primeira vez com Conta Google: cadastra automaticamente!
-    isNewGoogleUser = true;
-    const newId = `m_${Date.now()}`;
-    const slug = googleName.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'USER';
-    member = {
-      id: newId,
-      name: googleName,
-      nickname: googleName.split(' ')[0],
-      email,
-      password: `g_${Math.random().toString(36).slice(2, 10)}`,
-      roleType: 'member',
-      title: 'Voluntário da Mídia (Conta Google)',
-      congregation: 'Templo Sede',
-      phone: '',
-      photoUrl: googlePicture,
-      skills: state.roles[0] ? [state.roles[0].id] : [],
-      availability: 'Disponível',
-      avatarColor: AVATAR_GRADIENTS[state.members.length % AVATAR_GRADIENTS.length],
-      qrToken: `ADMIDIA-${newId.toUpperCase()}-${slug}`,
-      historyParticipations: 0,
-      bonusXp: 0,
-      starRating: 0,
-      validatedBy: '',
-      attendanceLogs: [],
-      blockedDates: [],
-      evaluationHistory: [],
-      canMarkAttendance: false,
-      active: true,
-      createdAt: new Date().toISOString()
-    };
-    state.members.push(member);
-    saveData();
+    // Novo usuário entrando pela primeira vez com Conta Google -> entra na fila de aprovação!
+    if (!Array.isArray(state.pendingRegistrations)) state.pendingRegistrations = [];
+    let pending = state.pendingRegistrations.find(p => (p.email || '').toLowerCase() === email);
+    if (!pending) {
+      pending = {
+        id: 'reg_' + Date.now(),
+        name: googleName,
+        email,
+        password: `g_${Math.random().toString(36).slice(2, 10)}`,
+        phone: '',
+        photoUrl: googlePicture || '',
+        skills: state.roles[0] ? [state.roles[0].id] : [],
+        viaGoogle: true,
+        requestedAt: new Date().toISOString()
+      };
+      state.pendingRegistrations.unshift(pending);
+      saveData();
+    }
+    state.lastSubmittedRegistration = pending;
+    renderApp();
+    showToast('⏳ Solicitação de cadastro enviada! Você está na lista de espera aguardando aprovação da liderança.', 'amber');
+    return;
   }
 
   await requestServerSessionToken(member.email, '', true);
@@ -1390,54 +1474,42 @@ async function handleSelfRegister(e) {
     return;
   }
   if (skills.length === 0) {
-    showToast('Selecione pelo menos uma função que você exerce na mídia.', 'amber');
+    showToast('Selecione pelo menos uma função que você deseja exercer na mídia.', 'amber');
     return;
   }
 
   await syncFromCloud(true);
 
-  let member = state.members.find(m => (m.email || '').toLowerCase() === email);
-  if (member) {
-    member.name = name;
-    member.password = password;
-    member.phone = phone || member.phone;
-    member.skills = skills;
+  const existingMember = state.members.find(m => (m.email || '').toLowerCase() === email);
+  if (existingMember) {
+    showToast('Este Gmail já possui cadastro aprovado! Volte e faça login normalmente.', 'cyan');
+    toggleLoginRegisterView(false);
+    return;
+  }
+
+  if (!Array.isArray(state.pendingRegistrations)) state.pendingRegistrations = [];
+  let req = state.pendingRegistrations.find(p => (p.email || '').toLowerCase() === email);
+  if (req) {
+    Object.assign(req, { name, password, phone, skills, requestedAt: new Date().toISOString() });
   } else {
-    // Check if registering user is Lucas Henrique (Director) or Fernando Santana (Developer)
-    const isLucas = name.toLowerCase().includes('lucas henrique');
-    const isFernando = email === 'fernandobritosantana@gmail.com' || email === 'fernandobritossantana@gmail.com';
-    member = {
-      id: 'm_' + Date.now(),
+    req = {
+      id: 'reg_' + Date.now(),
       name,
       email,
       password,
-      roleType: isFernando ? 'developer' : isLucas ? 'director' : 'member',
-      title: isFernando
-        ? 'Desenvolvedor & Administrador do Sistema'
-        : isLucas
-        ? 'Diretor Geral da Mídia'
-        : 'Voluntário AD Mídia',
       phone,
+      photoUrl: '',
       skills,
-      availability: 'Todos os cultos',
-      avatarColor: AVATAR_GRADIENTS[state.members.length % AVATAR_GRADIENTS.length],
-      historyParticipations: 0,
-      bonusXp: 0,
-      starRating: isFernando || isLucas ? 10 : 0,
-      validatedBy: isFernando || isLucas ? 'Sistema Master' : '',
-      active: true
+      viaGoogle: false,
+      requestedAt: new Date().toISOString()
     };
-    state.members.push(member);
+    state.pendingRegistrations.unshift(req);
   }
 
-  state.authEmail = member.email;
-  state.activeMemberId = member.id;
-  state.mode = isPrivilegedUser(member) ? 'director' : 'team';
-  state.activeTab = isPrivilegedUser(member) ? 'schedules' : 'my_area';
-
+  state.lastSubmittedRegistration = req;
   saveData();
   renderApp();
-  showToast(`Cadastro salvo na nuvem! Bem-vindo(a), ${member.name}!`, 'emerald');
+  showToast('⏳ Solicitação enviada! Aguarde a aprovação da liderança para entrar na equipe.', 'amber');
 }
 
 function quickSelectGmailAccount(email) {
@@ -4111,6 +4183,8 @@ function handleSaveStoryboardItem(e) {
 function deleteStoryboardItem(scheduleId, itemId) {
   const sched = state.schedules.find(s => s.id === scheduleId);
   if (!sched || !Array.isArray(sched.storyboard)) return;
+  const item = sched.storyboard.find(i => i.id === itemId);
+  if (!item || !confirm(`Remover a cena "${item.scene || item.phase}" do Storyboard?`)) return;
   sched.storyboard = sched.storyboard.filter(i => i.id !== itemId);
   saveData();
   renderApp();
@@ -9360,6 +9434,9 @@ function renderMembersTab() {
         </div>
       </div>
 
+      <!-- Fila de Aprovação de Novos Cadastros (Lista de Espera) -->
+      ${renderPendingRegistrationsPanel()}
+
       <!-- 5 KPI Cards Horizontais (Modelo MIEADI) -->
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
         ${[
@@ -9844,6 +9921,9 @@ function renderRolesTab() {
           ` : ''}
         </div>
       </div>
+
+      <!-- Fila de Aprovação de Novos Cadastros (Lista de Espera) -->
+      ${renderPendingRegistrationsPanel()}
 
       <!-- 5 KPI Cards Horizontais (Modelo MIEADI) -->
       <div class="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
@@ -10809,12 +10889,30 @@ function renderGmailLoginScreen() {
             type="button"
             onclick="toggleLoginRegisterView(true)"
             class="w-full py-2.5 px-4 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 font-bold text-xs transition">
-            Primeiro acesso? Cadastre seu Gmail e Senha
+            Novo por aqui? Solicitar Cadastro na Equipe de Voluntários
           </button>
+
+          ${state.lastSubmittedRegistration ? `
+            <div class="p-4 rounded-2xl bg-amber-500/15 border border-amber-500/45 space-y-2 text-left">
+              <div class="flex items-center justify-between gap-2">
+                <span class="text-xs font-extrabold text-amber-300 flex items-center gap-1.5">
+                  <i data-lucide="clock" class="w-4 h-4"></i>
+                  <span>Solicitação na Lista de Espera</span>
+                </span>
+                <button type="button" onclick="state.lastSubmittedRegistration = null; renderApp();" class="text-xs text-slate-400 hover:text-white">✕</button>
+              </div>
+              <p class="text-xs text-slate-200 leading-relaxed">
+                Olá, <strong>${escapeHTML(state.lastSubmittedRegistration.name)}</strong>! Sua solicitação (<code>${escapeHTML(state.lastSubmittedRegistration.email)}</code>) foi enviada para a <strong>lista de espera e aprovação</strong> da liderança (Diretor, Líder ou Desenvolvedor). Assim que for aprovada, você poderá acessar normalmente!
+              </p>
+            </div>
+          ` : ''}
         </div>
 
-        <!-- BOX 2: AUTO-CADASTRO DE NOVO INTEGRANTE NA NUVEM -->
+        <!-- BOX 2: SOLICITAÇÃO DE CADASTRO (FILA DE APROVAÇÃO) -->
         <div id="gmail-register-box" class="hidden space-y-4">
+          <div class="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-[11px] text-amber-200 leading-relaxed">
+            ⏳ <strong>Lista de Espera &amp; Aprovação:</strong> após enviar seus dados, sua solicitação será analisada pelo Desenvolvedor, Diretor ou Líder para liberar seu acesso à equipe de voluntários.
+          </div>
           <form onsubmit="handleSelfRegister(event)" class="space-y-3.5">
             <div>
               <label class="block text-xs font-bold uppercase tracking-wider text-slate-300 mb-1">Nome Completo *</label>
@@ -12908,6 +13006,9 @@ function renderDashboardTab() {
         </button>
       </div>
 
+      <!-- Fila de Aprovação de Novos Cadastros (se houver pendentes) -->
+      ${renderPendingRegistrationsPanel()}
+
       <!-- Aniversariantes da Semana e do Mês (Sempre à mostra, sem ocultar) -->
       ${renderBirthdayWidget()}
 
@@ -13659,7 +13760,7 @@ function renderSkalaSidebarContent() {
 
         <div class="space-y-1">
           <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Cadastros</div>
-          ${canManage ? navItem('members', 'Voluntários', 'users', { count: totalMembers }) : ''}
+          ${canManage ? navItem('members', 'Voluntários', 'users', { count: totalMembers, badgeText: (state.pendingRegistrations || []).length > 0 ? `+${state.pendingRegistrations.length}⏳` : '' }) : ''}
           ${navItem('roles', 'Funções & Estações', 'layers', { count: state.roles.length })}
           ${navItem('equipments', 'Equipamentos & Cautela', 'package', { count: (state.equipments || []).length, iconColor: 'text-amber-400' })}
           ${navItem('my_area', 'Meu Perfil & Credencial', 'smartphone')}

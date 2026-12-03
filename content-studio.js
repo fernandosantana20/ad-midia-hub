@@ -366,6 +366,61 @@ function handleSaveLogisticsCard(e) {
   renderApp();
 }
 
+function toggleLogisticsCardDone(evtId, cardId) {
+  const studio = getContentStudio();
+  const evt = studio.logisticsEvents.find(x => x.id === evtId);
+  if (!evt) return;
+  const card = (evt.cards || []).find(c => c.id === cardId);
+  if (!card) return;
+  card.done = !card.done;
+  saveData();
+  renderApp();
+}
+
+function moveLogisticsCard(evtId, cardId, delta) {
+  const studio = getContentStudio();
+  const evt = studio.logisticsEvents.find(x => x.id === evtId);
+  if (!evt || !Array.isArray(evt.cards)) return;
+  const idx = evt.cards.findIndex(c => c.id === cardId);
+  const nextIdx = idx + delta;
+  if (idx < 0 || nextIdx < 0 || nextIdx >= evt.cards.length) return;
+  const [moved] = evt.cards.splice(idx, 1);
+  evt.cards.splice(nextIdx, 0, moved);
+  saveData();
+  renderApp();
+}
+
+function setLogisticsSearch(val) {
+  state.logisticsSearch = val || '';
+  renderApp();
+  const inp = document.getElementById('logistics-search-input');
+  if (inp) {
+    inp.focus();
+    try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
+  }
+}
+
+function shareOrgChartWhatsApp() {
+  const studio = getContentStudio();
+  const levels = [
+    { key: 'estrategico', label: '🟡 ESTRATÉGICO' },
+    { key: 'tatico', label: '🟢 TÁTICO (COORDENADORES)' },
+    { key: 'operacional', label: '🔵 OPERACIONAL (CAMPO)' },
+    { key: 'apoio', label: '🟣 APOIO & TRANSMISSÃO' }
+  ];
+  const lines = [`🏗️ *ESTRUTURAÇÃO DA EQUIPE — ${getSystemConfig().appName}*`, ''];
+  levels.forEach(lv => {
+    const nodes = (studio.orgChart || []).filter(n => n.level === lv.key);
+    if (nodes.length === 0) return;
+    lines.push(`*${lv.label}*`);
+    nodes.forEach(n => {
+      lines.push(`• *${n.role}:* ${(n.people || []).join(', ')}`);
+    });
+    lines.push('');
+  });
+  window.open(`https://wa.me/?text=${encodeURIComponent(lines.join('\n'))}`, '_blank');
+}
+
 function deleteLogisticsCard(evtId, cardId) {
   const studio = getContentStudio();
   const evt = studio.logisticsEvents.find(x => x.id === evtId);
@@ -577,7 +632,22 @@ function renderLogisticsBoardSubTab(canManage) {
   if (!activeEvt) return '';
 
   const cards = activeEvt.cards || [];
-  const phases = [...new Set(cards.map(c => c.phase))];
+  const logQuery = (state.logisticsSearch || '').trim().toLowerCase();
+  const logFilter = state.logisticsFilter || 'all';
+  const doneCount = cards.filter(c => c.done).length;
+  const pctDone = cards.length > 0 ? Math.round((doneCount / cards.length) * 100) : 0;
+
+  const filteredCards = cards.filter(c => {
+    if (logFilter === 'pending' && c.done) return false;
+    if (logFilter === 'done' && !c.done) return false;
+    if (logFilter === 'reels' && !(c.convert || '').includes('REELS') && c.format !== 'REELS') return false;
+    if (logFilter === 'carrossel' && !(c.convert || '').includes('CARROSSEL') && c.format !== 'CARROSSEL') return false;
+    if (!logQuery) return true;
+    return [c.title, c.phase, c.desc, c.part, c.captacao, c.edicao, c.design, c.publicacao, c.alert]
+      .some(f => String(f || '').toLowerCase().includes(logQuery));
+  });
+
+  const phases = [...new Set(filteredCards.map(c => c.phase))];
   const reelsCount = cards.filter(c => (c.convert || '').includes('REELS') || c.format === 'REELS').length;
   const carrosselCount = cards.filter(c => (c.convert || '').includes('CARROSSEL') || c.format === 'CARROSSEL').length;
   const refsCount = cards.filter(c => c.ref1 || c.ref2).length;
@@ -652,17 +722,56 @@ function renderLogisticsBoardSubTab(canManage) {
         </div>
       </div>
 
-      <!-- Cabeçalho do Evento + Resumo (Estilo PDF 2) -->
-      <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2 px-1">
-        <div>
-          <span class="text-[11px] font-bold uppercase tracking-wider text-purple-300">Logística de Conteúdo</span>
-          <h2 class="text-2xl sm:text-3xl font-display font-extrabold text-white tracking-tight">${escapeHTML(activeEvt.title)}</h2>
+      <!-- Cabeçalho do Evento + Barra de Progresso + Busca/Filtro -->
+      <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 space-y-3">
+        <div class="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
+          <div>
+            <span class="text-[11px] font-bold uppercase tracking-wider text-purple-300">Logística de Conteúdo</span>
+            <h2 class="text-2xl sm:text-3xl font-display font-extrabold text-white tracking-tight">${escapeHTML(activeEvt.title)}</h2>
+          </div>
+          <div class="flex flex-wrap items-center gap-2 text-xs">
+            <span class="px-2.5 py-1 rounded-lg bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">✓ ${doneCount}/${cards.length} (${pctDone}%)</span>
+            <span class="px-2.5 py-1 rounded-lg bg-pink-500/15 text-pink-300 border border-pink-500/30 font-bold">🔥 ${reelsCount} Reels</span>
+            <span class="px-2.5 py-1 rounded-lg bg-blue-500/15 text-blue-300 border border-blue-500/30 font-bold">🖼️ ${carrosselCount} Carrossel</span>
+            <span class="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-bold">🔗 ${refsCount} Refs</span>
+          </div>
         </div>
-        <div class="flex flex-wrap items-center gap-2 text-xs">
-          <span class="px-2.5 py-1 rounded-lg bg-purple-500/15 text-purple-200 border border-purple-500/30 font-bold">${cards.length} unds</span>
-          <span class="px-2.5 py-1 rounded-lg bg-pink-500/15 text-pink-300 border border-pink-500/30 font-bold">🔥 ${reelsCount} Reels</span>
-          <span class="px-2.5 py-1 rounded-lg bg-blue-500/15 text-blue-300 border border-blue-500/30 font-bold">🖼️ ${carrosselCount} Carrossel</span>
-          <span class="px-2.5 py-1 rounded-lg bg-cyan-500/15 text-cyan-300 border border-cyan-500/30 font-bold">🔗 ${refsCount} Refs</span>
+
+        <div class="w-full h-2 rounded-full bg-slate-950 overflow-hidden border border-slate-800">
+          <div class="h-full bg-gradient-to-r from-purple-500 to-emerald-400 transition-all duration-300" style="width: ${pctDone}%"></div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-12 gap-2 items-center">
+          <div class="md:col-span-7 relative">
+            <i data-lucide="search" class="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
+            <input
+              id="logistics-search-input"
+              type="text"
+              value="${escapeHTML(state.logisticsSearch || '')}"
+              oninput="setLogisticsSearch(this.value)"
+              placeholder="Buscar card, fase, responsável (Captação, Edição, Publicação)..."
+              class="w-full bg-slate-950/90 border border-slate-800 focus:border-purple-400 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white focus:outline-none" />
+          </div>
+          <div class="md:col-span-5 flex flex-wrap items-center gap-1.5 justify-end">
+            ${[
+              { k: 'all', label: 'Todos' },
+              { k: 'pending', label: 'Pendentes' },
+              { k: 'done', label: '✓ Entregues' },
+              { k: 'reels', label: 'Reels' },
+              { k: 'carrossel', label: 'Carrossel' }
+            ].map(f => `
+              <button
+                type="button"
+                onclick="state.logisticsFilter = '${f.k}'; renderApp();"
+                class="no-btn-scale px-2.5 py-1 rounded-lg text-[11px] font-bold border transition ${
+                  logFilter === f.k
+                    ? 'bg-purple-600 text-white border-purple-400'
+                    : 'bg-slate-950/80 text-slate-400 border-slate-800 hover:text-white'
+                }">
+                ${f.label}
+              </button>
+            `).join('')}
+          </div>
         </div>
       </div>
 
@@ -675,7 +784,7 @@ function renderLogisticsBoardSubTab(canManage) {
           ` : ''}
         </div>
       ` : phases.map(phase => {
-        const phaseCards = cards.filter(c => c.phase === phase);
+        const phaseCards = filteredCards.filter(c => c.phase === phase);
         return `
           <div class="space-y-2.5">
             <div class="flex items-center justify-between gap-2 px-1">
@@ -698,9 +807,15 @@ function renderLogisticsBoardSubTab(canManage) {
                 const hasTeam = card.coord || card.part || card.captacao || card.edicao || card.design || card.publicacao || card.qty;
                 return `
                   <div class="rounded-2xl overflow-hidden bg-slate-900/85 border border-slate-800 hover:border-purple-500/45 transition flex flex-col shadow-sm">
-                    <!-- Faixa Superior Roxa (STORIES) + Badge VIRAR REELS / CARROSSEL -->
-                    <div class="bg-purple-700/90 px-3 py-1.5 flex items-center justify-between gap-1.5">
-                      <span class="text-[10px] font-extrabold uppercase tracking-wider text-white">${escapeHTML(card.format || 'STORIES')}</span>
+                    <!-- Faixa Superior Roxa (STORIES) + Checkbox Feito + Badge VIRAR REELS / CARROSSEL -->
+                    <div class="${card.done ? 'bg-emerald-700/90' : 'bg-purple-700/90'} px-3 py-1.5 flex items-center justify-between gap-1.5 transition">
+                      <button
+                        type="button"
+                        onclick="toggleLogisticsCardDone('${activeEvt.id}', '${card.id}')"
+                        title="${card.done ? 'Marcar como pendente' : 'Marcar como entregue/concluído'}"
+                        class="no-btn-scale inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider text-white hover:opacity-90">
+                        <span>${card.done ? '✓ FEITO' : escapeHTML(card.format || 'STORIES')}</span>
+                      </button>
                       <div class="flex items-center gap-1">
                         ${card.convert ? `
                           <span class="px-1.5 py-0.5 rounded text-[9px] font-extrabold uppercase ${
@@ -947,15 +1062,24 @@ function renderOrgAndTrelloSubTab(canManage) {
               Clique no lápis em qualquer bloco para editar os nomes e funções da sua equipe de cobertura.
             </p>
           </div>
-          ${canManage ? `
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
             <button
               type="button"
-              onclick="openOrgNodeModal()"
-              class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow-sm transition shrink-0">
-              <i data-lucide="plus" class="w-4 h-4"></i>
-              <span>Novo Bloco / Função</span>
+              onclick="shareOrgChartWhatsApp()"
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm transition">
+              <i data-lucide="send" class="w-3.5 h-3.5"></i>
+              <span>WhatsApp Equipe</span>
             </button>
-          ` : ''}
+            ${canManage ? `
+              <button
+                type="button"
+                onclick="openOrgNodeModal()"
+                class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-extrabold text-xs shadow-sm transition">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Novo Bloco / Função</span>
+              </button>
+            ` : ''}
+          </div>
         </div>
 
         <div class="space-y-5">
