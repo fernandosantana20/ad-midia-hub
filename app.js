@@ -11011,7 +11011,7 @@ function renderGmailLoginScreen() {
             <button
               type="submit"
               class="w-full py-3 px-4 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs sm:text-sm shadow-sm transition">
-              Concluir Cadastro & Entrar
+              Enviar Solicitação de Cadastro
             </button>
           </form>
 

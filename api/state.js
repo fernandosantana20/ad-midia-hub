@@ -365,17 +365,73 @@ export default async function handler(req, res) {
         ...prevAudit
       ].slice(0, 30);
 
-      const safeMembers = restoreProtectedPasswords(body.members, currentState?.members || []);
+      const safeMembersRaw = restoreProtectedPasswords(body.members, currentState?.members || []);
+      let finalMembers = safeMembersRaw;
+      let finalPendingRegs = Array.isArray(body.pendingRegistrations) ? body.pendingRegistrations.slice() : [];
+
+      // Proteção server-side: impede que auto-cadastros (ou versões antigas em cache)
+      // insiram novos voluntários diretamente em members sem aprovação da liderança.
+      if (currentState && Array.isArray(currentState.members) && currentState.members.length > 0) {
+        const existingMemberIds = new Set(currentState.members.map(m => m && m.id).filter(Boolean));
+        const sessionMember = session?.memberId
+          ? currentState.members.find(m => m.id === session.memberId)
+          : null;
+        const privilegedBySession = Boolean(
+          session && (
+            session.roleType === 'developer' ||
+            session.roleType === 'director' ||
+            session.roleType === 'leader' ||
+            sessionMember?.permissions?.approveRegistrations
+          )
+        );
+        const actorLower = String(actor || '').toLowerCase();
+        const privilegedByActor = currentState.members.some(m => {
+          const isPriv =
+            m.roleType === 'developer' ||
+            m.roleType === 'director' ||
+            m.roleType === 'leader' ||
+            Boolean(m.permissions?.approveRegistrations);
+          if (!isPriv) return false;
+          const mEmail = String(m.email || '').toLowerCase().trim();
+          return Boolean(mEmail && actorLower.includes(mEmail));
+        });
+
+        if (!privilegedBySession && !privilegedByActor) {
+          const keptMembers = [];
+          for (const m of safeMembersRaw) {
+            if (m && m.id && !existingMemberIds.has(m.id)) {
+              const mEmail = String(m.email || '').toLowerCase().trim();
+              const alreadyPending = finalPendingRegs.some(p => String(p.email || '').toLowerCase().trim() === mEmail);
+              if (mEmail && !alreadyPending) {
+                finalPendingRegs.unshift({
+                  id: 'reg_' + Date.now() + '_' + Math.random().toString(36).slice(2, 6),
+                  name: m.name || 'Novo Voluntário',
+                  email: mEmail,
+                  password: m.password || 'midia123',
+                  phone: m.phone || '',
+                  photoUrl: m.photoUrl || '',
+                  skills: Array.isArray(m.skills) ? m.skills : [],
+                  viaGoogle: false,
+                  requestedAt: nowIso
+                });
+              }
+            } else {
+              keptMembers.push(m);
+            }
+          }
+          finalMembers = keptMembers;
+        }
+      }
 
       const payloadToSave = {
         version: nextVersion,
         roles: body.roles,
-        members: safeMembers,
+        members: finalMembers,
         schedules: Array.isArray(body.schedules) ? body.schedules : [],
         contentMap: Array.isArray(body.contentMap) ? body.contentMap : [],
         contentStudio: body.contentStudio && typeof body.contentStudio === 'object' ? body.contentStudio : undefined,
         equipments: Array.isArray(body.equipments) ? body.equipments : [],
-        pendingRegistrations: Array.isArray(body.pendingRegistrations) ? body.pendingRegistrations : [],
+        pendingRegistrations: finalPendingRegs,
         systemConfig: body.systemConfig && typeof body.systemConfig === 'object' ? body.systemConfig : undefined,
         auditLog: nextAudit,
         updatedAt: nowIso,

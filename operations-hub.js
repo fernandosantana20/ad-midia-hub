@@ -1127,7 +1127,12 @@ function canApproveRegistrations(user) {
   return isPrivilegedUser(user) || (typeof hasMemberPermission === 'function' && hasMemberPermission(user, 'approveRegistrations'));
 }
 
-function approvePendingRegistration(reqId) {
+function closeApproveRegistrationModal() {
+  const el = document.getElementById('modal-approve-registration');
+  if (el) el.remove();
+}
+
+function openApproveRegistrationModal(reqId) {
   const logged = getLoggedInUser();
   if (!canApproveRegistrations(logged)) {
     showToast('Apenas o Desenvolvedor, Diretor, Líder ou quem tem permissão podem aprovar novos cadastros.', 'rose');
@@ -1136,6 +1141,153 @@ function approvePendingRegistration(reqId) {
   const list = Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [];
   const req = list.find(r => r.id === reqId);
   if (!req) return;
+
+  closeApproveRegistrationModal();
+
+  const reqSkills = new Set(Array.isArray(req.skills) ? req.skills : []);
+  const canGrantLeadership = isDeveloperUser(logged) || logged?.roleType === 'director';
+  const defs = Array.isArray(window.MEMBER_PERMISSION_DEFS) ? window.MEMBER_PERMISSION_DEFS : [];
+  const opDefs = defs.filter(d => d.group === 'Operação');
+  const screenDefs = defs.filter(d => d.group === 'Telas');
+
+  const modal = document.createElement('div');
+  modal.id = 'modal-approve-registration';
+  modal.className = 'fixed inset-0 z-[95] bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4';
+  modal.innerHTML = `
+    <div class="w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-3xl bg-slate-900 border border-emerald-500/40 shadow-2xl p-5 sm:p-6 space-y-5">
+      <div class="flex items-start justify-between gap-3 border-b border-slate-800 pb-4">
+        <div class="min-w-0">
+          <div class="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[10px] font-extrabold uppercase bg-amber-500/15 text-amber-300 border border-amber-500/35 mb-1.5">
+            ⏳ Revisão &amp; Permissões Antes de Aprovar
+          </div>
+          <h3 class="text-lg font-display font-extrabold text-white truncate">${escapeHTML(req.name)}</h3>
+          <p class="text-xs text-slate-400 truncate">
+            ${escapeHTML(req.email)}${req.phone ? ` • 📱 ${escapeHTML(req.phone)}` : ''}
+          </p>
+        </div>
+        <button type="button" onclick="closeApproveRegistrationModal()" class="no-btn-scale p-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <!-- Cargo / Nível -->
+      <div class="space-y-1.5">
+        <label class="block text-[11px] font-bold uppercase tracking-wider text-slate-300">Nível de Acesso Inicial</label>
+        <select id="approve-reg-roletype" class="w-full bg-slate-950 border border-slate-700 focus:border-emerald-400 rounded-xl px-3.5 py-2.5 text-xs text-white focus:outline-none">
+          <option value="member" selected>Voluntário Padrão (Acesso Individual — sem Dashboard/Gestão)</option>
+          ${canGrantLeadership ? `<option value="leader">Líder de Equipe (Acesso à Liderança)</option>` : ''}
+        </select>
+        <p class="text-[11px] text-slate-400">
+          Por padrão, o novo voluntário entra com acesso individual (Meu Perfil, Escalas e Presença) e <strong>sem acesso ao Dashboard</strong>. Marque abaixo apenas as permissões extras que desejar liberar.
+        </p>
+      </div>
+
+      <!-- Funções na Mídia -->
+      <div class="space-y-2">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-cyan-300">Funções na Mídia (pode ajustar antes de aprovar)</div>
+        <div class="grid grid-cols-2 sm:grid-cols-3 gap-1.5 max-h-36 overflow-y-auto pr-1">
+          ${(state.roles || []).map(role => `
+            <label class="flex items-center gap-2 p-2 rounded-xl border border-slate-800 bg-slate-950/70 hover:border-cyan-500/40 cursor-pointer text-[11px]">
+              <input type="checkbox" name="approve-reg-skill" value="${role.id}" ${reqSkills.has(role.id) ? 'checked' : ''} class="rounded border-slate-600 text-cyan-500 bg-slate-800">
+              <span class="text-slate-200 font-medium truncate">${escapeHTML(role.shortName || role.name)}</span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- Permissões Operacionais -->
+      <div class="space-y-2">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-emerald-300">Permissões Operacionais Extras (opcional)</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          ${opDefs.map(def => `
+            <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-emerald-500/40 cursor-pointer">
+              <input type="checkbox" name="approve-reg-perm" value="${def.key}" class="mt-0.5 rounded border-slate-600 text-emerald-500 bg-slate-800">
+              <span class="min-w-0">
+                <span class="block text-xs font-bold text-white">${escapeHTML(def.label)}</span>
+                <span class="block text-[10px] text-slate-400 leading-snug">${escapeHTML(def.desc)}</span>
+              </span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+
+      <!-- Telas Extras Liberadas -->
+      <div class="space-y-2">
+        <div class="text-[11px] font-bold uppercase tracking-wider text-amber-300">Telas Extras que Este Voluntário Poderá Ver (opcional)</div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+          ${screenDefs.map(def => `
+            <label class="flex items-start gap-2.5 p-2.5 rounded-xl bg-slate-950/70 border border-slate-800 hover:border-amber-500/40 cursor-pointer">
+              <input type="checkbox" name="approve-reg-perm" value="${def.key}" class="mt-0.5 rounded border-slate-600 text-amber-500 bg-slate-800">
+              <span class="min-w-0">
+                <span class="block text-xs font-bold text-white">${escapeHTML(def.label)}</span>
+                <span class="block text-[10px] text-slate-400 leading-snug">${escapeHTML(def.desc)}</span>
+              </span>
+            </label>
+          `).join('')}
+        </div>
+      </div>
+
+      <div class="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-slate-800">
+        <button
+          type="button"
+          onclick="closeApproveRegistrationModal()"
+          class="no-btn-scale px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition">
+          Cancelar
+        </button>
+        <button
+          type="button"
+          onclick="confirmApprovePendingRegistration('${req.id}')"
+          class="no-btn-scale px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-lg transition flex items-center gap-1.5">
+          <i data-lucide="shield-check" class="w-4 h-4"></i>
+          <span>Salvar Permissões &amp; Aprovar Voluntário</span>
+        </button>
+      </div>
+    </div>
+  `;
+
+  document.body.appendChild(modal);
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function confirmApprovePendingRegistration(reqId) {
+  const roleTypeEl = document.getElementById('approve-reg-roletype');
+  const chosenRoleType = roleTypeEl ? roleTypeEl.value : 'member';
+  const skillNodes = document.querySelectorAll('input[name="approve-reg-skill"]:checked');
+  const chosenSkills = Array.from(skillNodes).map(n => n.value);
+  const permNodes = document.querySelectorAll('input[name="approve-reg-perm"]:checked');
+  const checkedPerms = new Set(Array.from(permNodes).map(n => n.value));
+
+  const permsObj = {};
+  (window.MEMBER_PERMISSION_DEFS || []).forEach(def => {
+    permsObj[def.key] = checkedPerms.has(def.key);
+  });
+
+  closeApproveRegistrationModal();
+  approvePendingRegistration(reqId, {
+    roleType: chosenRoleType === 'leader' ? 'leader' : 'member',
+    skills: chosenSkills,
+    permissions: permsObj
+  });
+}
+
+function approvePendingRegistration(reqId, customOpts = null) {
+  const logged = getLoggedInUser();
+  if (!canApproveRegistrations(logged)) {
+    showToast('Apenas o Desenvolvedor, Diretor, Líder ou quem tem permissão podem aprovar novos cadastros.', 'rose');
+    return;
+  }
+  const list = Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [];
+  const req = list.find(r => r.id === reqId);
+  if (!req) return;
+
+  const chosenRoleType = customOpts && customOpts.roleType === 'leader' ? 'leader' : 'member';
+  const chosenSkills = customOpts && Array.isArray(customOpts.skills) && customOpts.skills.length > 0
+    ? customOpts.skills
+    : (Array.isArray(req.skills) && req.skills.length > 0 ? req.skills : (state.roles[0] ? [state.roles[0].id] : []));
+  const chosenPerms = customOpts && customOpts.permissions && typeof customOpts.permissions === 'object'
+    ? customOpts.permissions
+    : {};
+  const activePermsCount = Object.values(chosenPerms).filter(Boolean).length;
 
   const newId = 'm_' + Date.now();
   const slug = (req.name || 'USER').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 10) || 'USER';
@@ -1146,12 +1298,12 @@ function approvePendingRegistration(reqId) {
     nickname: (req.name || '').split(' ')[0],
     email: req.email,
     password: req.password || 'midia123',
-    roleType: 'member',
-    title: 'Voluntário AD Mídia',
+    roleType: chosenRoleType,
+    title: chosenRoleType === 'leader' ? 'Líder de Equipe' : 'Voluntário AD Mídia',
     congregation: req.congregation || 'Templo Sede',
     phone: req.phone || '',
     photoUrl: req.photoUrl || '',
-    skills: Array.isArray(req.skills) && req.skills.length > 0 ? req.skills : (state.roles[0] ? [state.roles[0].id] : []),
+    skills: chosenSkills,
     availability: 'Todos os cultos',
     avatarColor: AVATAR_GRADIENTS[(state.members || []).length % AVATAR_GRADIENTS.length],
     qrToken: `ADMIDIA-${newId.toUpperCase()}-${slug}`,
@@ -1163,7 +1315,8 @@ function approvePendingRegistration(reqId) {
     attendanceLogs: [],
     blockedDates: [],
     roleEvaluations: [],
-    canMarkAttendance: false,
+    permissions: chosenPerms,
+    canMarkAttendance: Boolean(chosenPerms.markAttendance),
     active: true,
     createdAt: new Date().toISOString()
   };
@@ -1172,7 +1325,10 @@ function approvePendingRegistration(reqId) {
   state.pendingRegistrations = list.filter(r => r.id !== reqId);
   saveData();
   renderApp();
-  showToast(`✅ ${newMember.name} aprovado(a) e adicionado(a) à equipe de voluntários!`, 'emerald');
+  showToast(
+    `✅ ${newMember.name} aprovado(a) com ${activePermsCount} permissão(ões) extra(s)!`,
+    'emerald'
+  );
 }
 
 function rejectPendingRegistration(reqId) {
@@ -1237,9 +1393,10 @@ function renderPendingRegistrationsPanel() {
             <div class="flex items-center gap-2 pt-2 border-t border-slate-800">
               <button
                 type="button"
-                onclick="approvePendingRegistration('${req.id}')"
-                class="no-btn-scale flex-1 py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs transition">
-                ✓ Aprovar Voluntário
+                onclick="openApproveRegistrationModal('${req.id}')"
+                class="no-btn-scale flex-1 py-1.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs transition flex items-center justify-center gap-1.5">
+                <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+                <span>Permissões &amp; Aprovar</span>
               </button>
               <button
                 type="button"
