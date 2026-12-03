@@ -8333,240 +8333,252 @@ function renderBirthdayWidget() {
 
 function renderSchedulesTab() {
   const loggedUser = getLoggedInUser();
-  const logged = loggedUser;
   const effectiveUser = getEffectiveUser();
   const canManage = isPrivilegedUser(loggedUser) || isPrivilegedUser(effectiveUser);
   const canMark = canMarkAttendanceUser(effectiveUser);
   const isDirector = state.mode === 'director' || canManage;
-  const selected = state.schedules.find(s => s.id === state.selectedScheduleId) || state.schedules[0];
+  const cfg = getSystemConfig();
 
-  // Top KPI strip
+  const activeList = state.schedules.filter(s => !isScheduleInHistory(s));
+  const historyList = state.schedules
+    .filter(s => isScheduleInHistory(s))
+    .sort((a, b) => (b.date + b.startTime).localeCompare(a.date + a.startTime));
+  const listMode = state.scheduleListFilter || 'active';
+  const visibleSchedules = listMode === 'history' ? historyList : activeList;
+
+  const selected =
+    state.schedules.find(s => s.id === state.selectedScheduleId) ||
+    visibleSchedules[0] ||
+    state.schedules[0] ||
+    null;
+
   const totalPositions = selected ? getScheduleTargetPositions(selected) : 0;
   const filledPositions = selected ? selected.assignments.length : 0;
   const confirmedCount = selected ? selected.assignments.filter(a => a.status === 'confirmed').length : 0;
   const swapCount = selected ? selected.assignments.filter(a => a.status === 'swap_requested').length : 0;
 
   return `
-    <div class="space-y-6 animate-view">
-      <!-- Top Action Banner -->
-      <div class="glass-panel rounded-3xl p-5 sm:p-6 border border-slate-800/90 relative overflow-hidden">
-        <div class="absolute -right-12 -top-12 w-56 h-56 bg-cyan-500/10 rounded-full blur-3xl pointer-events-none"></div>
-        <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
+    <div class="space-y-4 animate-view">
+      <!-- Breadcrumb & Cabeçalho (Mesmo padrão limpo da tela de Voluntários) -->
+      <div class="space-y-1.5">
+        <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+          <span>${escapeHTML(cfg.appName)}</span>
+          <i data-lucide="chevron-right" class="w-3 h-3"></i>
+          <span class="text-slate-300">Escalas &amp; Cultos</span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
-            <div class="inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold ${
-              isDirector
-                ? 'bg-amber-500/15 text-amber-300 border border-amber-500/30'
-                : 'bg-cyan-500/15 text-cyan-300 border border-cyan-500/30'
-            } mb-2">
-              <span class="w-2 h-2 rounded-full ${isDirector ? 'bg-amber-400' : 'bg-cyan-400'}"></span>
-              <span>${isDirector ? 'MODO DIRETOR — CONTROLE TOTAL DE ESCALAS' : 'MODO EQUIPE — QUADRO GERAL DE CULTOS'}</span>
-            </div>
-            <h1 class="text-2xl sm:text-3xl font-display font-extrabold text-white tracking-tight">
-              Escala Geral da Mídia
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="calendar-check-2" class="w-6 h-6 text-slate-300"></i>
+              <span>Escalas &amp; Cultos da Mídia</span>
             </h1>
-            <p class="text-xs sm:text-sm text-slate-400 mt-1">
-              ${isDirector
-                ? 'Escale cada operador por função, gere escalas inteligentes com 1 clique ou envie o resumo pronto no WhatsApp.'
-                : 'Confira quem trabalhará em cada câmera, mesa de corte, telão, fotografia e social media em todos os cultos.'}
+            <p class="text-xs text-slate-400 mt-0.5">
+              Gerencie cultos ativos, histórico, escalações por função, reservas e turnos • ${activeList.length} ativa(s) • ${historyList.length} no histórico
             </p>
           </div>
 
-          <div class="flex flex-wrap items-center gap-2.5">
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
             ${canMark ? `
               <button
+                type="button"
                 onclick="openScanAttendanceModal('${selected?.id || ''}')"
-                class="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 active:scale-95 text-white font-bold text-xs sm:text-sm shadow-sm transition">
-                <i data-lucide="scan-line" class="w-4 h-4"></i>
-                <span>Marcar Frequência QR</span>
+                class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-emerald-300 border border-emerald-500/35 font-bold text-xs transition">
+                <i data-lucide="scan-line" class="w-3.5 h-3.5"></i>
+                <span>Frequência QR</span>
               </button>
             ` : ''}
-
             ${isDirector ? `
               ${selected ? `
                 <button
+                  type="button"
                   onclick="openAdjustScheduleModal('${selected.id}')"
-                  class="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-800/90 hover:bg-slate-700 active:scale-95 text-amber-400 font-bold text-xs sm:text-sm border border-amber-500/30 shadow-sm transition"
-                  title="Adicionar ou remover voluntários da escala deste culto">
-                  <i data-lucide="sliders" class="w-4 h-4"></i>
+                  class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-xs transition">
+                  <i data-lucide="sliders" class="w-3.5 h-3.5 text-amber-400"></i>
                   <span>Ajustar Escala</span>
                 </button>
               ` : ''}
               <button
+                type="button"
                 onclick="openNewScheduleModal()"
-                class="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs sm:text-sm shadow-sm transition">
-                <i data-lucide="calendar-plus" class="w-4 h-4"></i>
-                <span>Criar Culto / Evento</span>
-              </button>
-              <button
-                onclick="openMemberModal()"
-                class="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-800/90 hover:bg-slate-700 text-slate-100 font-semibold text-xs sm:text-sm border border-slate-700 transition">
-                <i data-lucide="user-plus" class="w-4 h-4 text-slate-400"></i>
-                <span>Cadastrar Membro</span>
-              </button>
-              <button
-                onclick="openRoleModal()"
-                class="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-800/90 hover:bg-slate-700 text-slate-100 font-semibold text-xs sm:text-sm border border-slate-700 transition">
-                <i data-lucide="palette" class="w-4 h-4 text-slate-400"></i>
-                <span>+ Criar Função</span>
-              </button>
-              <button
-                onclick="setActiveTab('attendance')"
-                class="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-slate-800/90 hover:bg-slate-700 text-emerald-400 font-bold text-xs sm:text-sm border border-emerald-500/30 transition">
-                <i data-lucide="file-spreadsheet" class="w-4 h-4 text-emerald-400"></i>
-                <span>Relatório Frequência & Cantina</span>
+                class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs shadow-sm transition">
+                <i data-lucide="plus" class="w-4 h-4"></i>
+                <span>Nova Escala</span>
               </button>
             ` : `
               <button
+                type="button"
                 onclick="setActiveTab('my_area')"
-                class="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs sm:text-sm shadow-sm transition">
+                class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition">
                 <i data-lucide="check-circle-2" class="w-4 h-4"></i>
-                <span>Ir para Minhas Escalas</span>
+                <span>Minhas Escalas</span>
               </button>
             `}
           </div>
         </div>
       </div>
 
-      <!-- Interactive Storyboard for the Selected Service -->
-      ${selected ? renderStoryboardPanel(selected, isDirector) : ''}
+      <!-- 4 KPI Cards Horizontais (Padrão Voluntários) -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button
+          type="button"
+          onclick="setScheduleListFilter('active')"
+          class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
+            listMode === 'active'
+              ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+              : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+          }">
+          <div class="min-w-0">
+            <span class="block text-[11px] font-medium text-slate-400 truncate">Escalas Ativas</span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${activeList.length}</span>
+          </div>
+          <span class="w-9 h-9 rounded-xl border bg-blue-500/15 border-blue-500/25 text-blue-400 flex items-center justify-center shrink-0">
+            <i data-lucide="calendar-days" class="w-4 h-4"></i>
+          </span>
+        </button>
 
-      <!-- Main Grid: Sidebar of Services + Active Service Board -->
-      <div class="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        
-        <!-- Left Column: Cultos & Eventos Agenda (Ativas & Histórico) -->
-        <div class="lg:col-span-3 space-y-3">
-          ${(() => {
-            const activeList = state.schedules.filter(s => !isScheduleInHistory(s));
-            const historyList = state.schedules.filter(s => isScheduleInHistory(s)).sort((a, b) => (b.date + b.startTime).localeCompare(a.date + a.startTime));
-            const listMode = state.scheduleListFilter || 'active';
-            const visibleSchedules = listMode === 'history' ? historyList : activeList;
-            return `
-              <div class="flex items-center justify-between px-1">
-                <h2 class="text-xs font-bold uppercase tracking-wider text-slate-400">Agenda & Histórico</h2>
-                <span class="text-xs text-cyan-400 font-medium">${state.schedules.length} total</span>
-              </div>
+        <button
+          type="button"
+          onclick="setScheduleListFilter('history')"
+          class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
+            listMode === 'history'
+              ? 'bg-slate-900/95 border-amber-500 ring-1 ring-amber-500/40 shadow'
+              : 'bg-slate-900/60 border-slate-800/90 hover:border-slate-700'
+          }">
+          <div class="min-w-0">
+            <span class="block text-[11px] font-medium text-slate-400 truncate">Histórico</span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${historyList.length}</span>
+          </div>
+          <span class="w-9 h-9 rounded-xl border bg-indigo-500/15 border-indigo-500/25 text-indigo-400 flex items-center justify-center shrink-0">
+            <i data-lucide="archive" class="w-4 h-4"></i>
+          </span>
+        </button>
 
-              <div class="grid grid-cols-2 gap-1.5 p-1 rounded-xl bg-slate-900/90 border border-slate-800">
+        <div class="rounded-2xl p-3.5 bg-slate-900/60 border border-slate-800/90 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <span class="block text-[11px] font-medium text-slate-400 truncate">Escalados no Culto</span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${filledPositions}/${totalPositions}</span>
+          </div>
+          <span class="w-9 h-9 rounded-xl border bg-emerald-500/15 border-emerald-500/25 text-emerald-400 flex items-center justify-center shrink-0">
+            <i data-lucide="users" class="w-4 h-4"></i>
+          </span>
+        </div>
+
+        <div class="rounded-2xl p-3.5 bg-slate-900/60 border border-slate-800/90 flex items-center justify-between gap-2">
+          <div class="min-w-0">
+            <span class="block text-[11px] font-medium text-slate-400 truncate">Confirmados / Trocas</span>
+            <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${confirmedCount} <span class="text-xs font-bold ${swapCount > 0 ? 'text-rose-400' : 'text-slate-500'}">(${swapCount} tr.)</span></span>
+          </div>
+          <span class="w-9 h-9 rounded-xl border bg-amber-500/15 border-amber-500/25 text-amber-400 flex items-center justify-center shrink-0">
+            <i data-lucide="check-circle-2" class="w-4 h-4"></i>
+          </span>
+        </div>
+      </div>
+
+      <!-- Barra Superior Horizontal: Agenda & Histórico (No topo, 100% proporcional) -->
+      <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 space-y-3">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <div class="flex items-center gap-2">
+            <i data-lucide="calendar" class="w-4 h-4 text-amber-400"></i>
+            <span class="text-xs font-bold text-slate-200 uppercase tracking-wider">Agenda &amp; Histórico de Cultos</span>
+          </div>
+
+          <div class="inline-flex p-0.5 rounded-xl bg-slate-950/90 border border-slate-800">
+            <button
+              type="button"
+              onclick="setScheduleListFilter('active')"
+              class="no-btn-scale px-3 py-1 rounded-lg text-xs font-bold transition ${
+                listMode === 'active' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+              }">
+              Ativas (${activeList.length})
+            </button>
+            <button
+              type="button"
+              onclick="setScheduleListFilter('history')"
+              class="no-btn-scale px-3 py-1 rounded-lg text-xs font-bold transition ${
+                listMode === 'history' ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'
+              }">
+              Histórico (${historyList.length})
+            </button>
+          </div>
+        </div>
+
+        ${visibleSchedules.length > 0 ? `
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+            ${visibleSchedules.map(sched => {
+              const d = formatDateBR(sched.date);
+              const isSelected = selected && sched.id === selected.id;
+              const confirmed = sched.assignments.filter(a => a.status === 'confirmed').length;
+              const swaps = sched.assignments.filter(a => a.status === 'swap_requested').length;
+              const myAssignment = sched.assignments.find(a => a.memberId === state.activeMemberId);
+
+              return `
                 <button
                   type="button"
-                  onclick="setScheduleListFilter('active')"
-                  class="no-btn-scale py-1.5 px-2 rounded-lg text-[11px] font-bold transition ${
-                    listMode === 'active'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-400 hover:text-white'
+                  onclick="selectSchedule('${sched.id}')"
+                  class="no-btn-scale no-btn-upper text-left rounded-2xl p-3 border transition flex items-center gap-3 ${
+                    isSelected
+                      ? 'bg-slate-900 border-amber-500 ring-1 ring-amber-500/40 shadow'
+                      : 'bg-slate-950/70 border-slate-800/90 hover:border-slate-700'
                   }">
-                  Ativas (${activeList.length})
-                </button>
-                <button
-                  type="button"
-                  onclick="setScheduleListFilter('history')"
-                  class="no-btn-scale py-1.5 px-2 rounded-lg text-[11px] font-bold transition ${
-                    listMode === 'history'
-                      ? 'bg-amber-500 text-slate-950'
-                      : 'text-slate-400 hover:text-white'
+                  <div class="w-12 h-13 py-1.5 rounded-xl flex flex-col items-center justify-center shrink-0 border ${
+                    isSelected
+                      ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
+                      : 'bg-slate-900 border-slate-800 text-slate-300'
                   }">
-                  Histórico (${historyList.length})
-                </button>
-              </div>
-
-              <div class="space-y-3">
-                ${visibleSchedules.length > 0 ? visibleSchedules.map(sched => {
-                  const d = formatDateBR(sched.date);
-                  const isSelected = selected && sched.id === selected.id;
-                  const confirmed = sched.assignments.filter(a => a.status === 'confirmed').length;
-                  const swaps = sched.assignments.filter(a => a.status === 'swap_requested').length;
-                  const myAssignment = sched.assignments.find(a => a.memberId === state.activeMemberId);
-
-                  return `
-                    <div
-                      onclick="selectSchedule('${sched.id}')"
-                      class="glass-panel-interactive rounded-2xl p-4 cursor-pointer relative overflow-hidden ${
-                        isSelected
-                          ? 'border-cyan-400/70 bg-slate-900/90 ring-1 ring-cyan-400/40'
-                          : 'border-slate-800/80'
-                      }">
-                      <div class="flex items-start gap-3.5">
-                        <!-- Date Badge -->
-                        <div class="w-14 h-16 rounded-2xl flex flex-col items-center justify-center shrink-0 border ${
-                          isSelected
-                            ? 'bg-amber-500/15 border-amber-500/40 text-amber-300'
-                            : 'bg-slate-900/80 border-slate-800 text-slate-300'
-                        }">
-                          <span class="text-[10px] font-bold uppercase tracking-wider">${d.month}</span>
-                          <span class="text-xl font-display font-extrabold leading-none my-0.5 text-white">${d.day}</span>
-                          <span class="text-[10px] text-slate-400">${d.weekday.split('-')[0]}</span>
-                        </div>
-
-                        <div class="flex-1 min-w-0">
-                          <div class="flex items-center justify-between gap-2">
-                            <span class="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md bg-slate-800 text-cyan-300 border border-slate-700 truncate">
-                              ${sched.category}
-                            </span>
-                            <span class="text-xs font-semibold text-amber-300 flex items-center gap-1 shrink-0">
-                              <i data-lucide="clock" class="w-3 h-3"></i>
-                              ${sched.startTime}
-                            </span>
-                          </div>
-
-                          <h3 class="font-display font-bold text-sm sm:text-base text-white mt-1.5 truncate">${sched.title}</h3>
-                          
-                          <div class="flex flex-wrap items-center gap-1.5 mt-2 text-[11px] text-slate-400">
-                            <span class="inline-flex items-center gap-1 text-emerald-300 bg-emerald-500/10 px-2 py-0.5 rounded-md border border-emerald-500/20">
-                              <i data-lucide="users" class="w-3 h-3"></i>
-                              ${sched.assignments.length}/${getScheduleTargetPositions(sched)} (${confirmed} OK)
-                            </span>
-                            ${swaps > 0 ? `
-                              <span class="inline-flex items-center gap-1 text-rose-300 bg-rose-500/15 px-2 py-0.5 rounded-md border border-rose-500/30">
-                                <i data-lucide="alert-triangle" class="w-3 h-3"></i>
-                                ${swaps} troca
-                              </span>
-                            ` : ''}
-                            ${myAssignment ? `
-                              <span class="inline-flex items-center gap-1 text-cyan-300 bg-cyan-500/15 px-2 py-0.5 rounded-md border border-cyan-500/30 font-semibold">
-                                Você: ${getRoleById(myAssignment.roleId).shortName}
-                              </span>
-                            ` : ''}
-                          </div>
-                        </div>
-                      </div>
-                    </div>
-                  `;
-                }).join('') : `
-                  <div class="rounded-2xl p-5 bg-slate-900/60 border border-slate-800 text-center space-y-1">
-                    <div class="text-xs font-bold text-slate-300">${listMode === 'history' ? 'Nenhuma escala no histórico ainda' : 'Nenhuma escala ativa'}</div>
-                    <p class="text-[11px] text-slate-400">${listMode === 'history' ? 'Cultos passados ou arquivados aparecerão aqui automaticamente.' : 'Crie uma nova escala ou confira o Histórico.'}</p>
+                    <span class="text-[9px] font-bold uppercase leading-none">${d.month}</span>
+                    <span class="text-lg font-display font-extrabold leading-tight text-white">${d.day}</span>
+                    <span class="text-[9px] text-slate-400 leading-none">${d.weekday.split('-')[0]}</span>
                   </div>
-                `}
-              </div>
-            `;
-          })()}
-        </div>
 
-        <!-- Right Column: Detailed Role Matrix for Selected Culto -->
-        <div class="lg:col-span-9">
-          ${selected ? renderSelectedScheduleDetail(selected, isDirector, totalPositions, filledPositions, confirmedCount, swapCount) : `
-            <div class="glass-panel rounded-3xl p-10 sm:p-14 text-center space-y-4 border border-cyan-500/25">
-              <div class="w-16 h-16 rounded-3xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mx-auto text-amber-400">
-                <i data-lucide="calendar-plus" class="w-8 h-8"></i>
-              </div>
-              <div>
-                <h3 class="text-xl font-display font-extrabold text-white">Nenhum Culto ou Evento Cadastrado</h3>
-                <p class="text-xs sm:text-sm text-slate-400 max-w-md mx-auto mt-1">
-                  O banco de dados está limpo e pronto! Crie a primeira escala de culto para escalar a equipe e ativar o Storyboard de produção.
-                </p>
-              </div>
-              ${isDirector ? `
-                <button
-                  onclick="openNewScheduleModal()"
-                  class="inline-flex items-center gap-2 px-5 py-3 rounded-2xl bg-amber-500 hover:bg-amber-400 active:scale-95 text-slate-950 font-bold text-xs sm:text-sm shadow-sm transition">
-                  <i data-lucide="plus-circle" class="w-4 h-4"></i>
-                  <span>Criar Primeiro Culto / Escala</span>
+                  <div class="flex-1 min-w-0">
+                    <div class="flex items-center justify-between gap-1.5">
+                      <span class="text-[9px] font-bold uppercase px-1.5 py-0.5 rounded bg-slate-800 text-cyan-300 truncate">${escapeHTML(sched.category)}</span>
+                      <span class="text-[10px] font-mono font-bold text-amber-300 shrink-0">${escapeHTML(sched.startTime)}</span>
+                    </div>
+                    <h3 class="font-display font-bold text-xs sm:text-sm text-white mt-1 truncate">${escapeHTML(sched.title)}</h3>
+                    <div class="flex flex-wrap items-center gap-1.5 mt-1 text-[10px]">
+                      <span class="text-emerald-300 font-semibold">${sched.assignments.length}/${getScheduleTargetPositions(sched)} (${confirmed} OK)</span>
+                      ${swaps > 0 ? `<span class="text-rose-400 font-bold">• ${swaps} troca</span>` : ''}
+                      ${myAssignment ? `<span class="text-cyan-300 font-bold">• Você</span>` : ''}
+                    </div>
+                  </div>
                 </button>
-              ` : ''}
-            </div>
-          `}
-        </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <div class="rounded-xl p-5 bg-slate-950/60 border border-slate-800 text-center space-y-1">
+            <div class="text-xs font-bold text-slate-300">${listMode === 'history' ? 'Nenhuma escala no histórico ainda' : 'Nenhuma escala ativa'}</div>
+            <p class="text-[11px] text-slate-400">${listMode === 'history' ? 'Cultos passados ou arquivados aparecerão aqui automaticamente.' : 'Crie uma nova escala ou confira o Histórico.'}</p>
+          </div>
+        `}
+      </div>
 
+      <!-- Detalhes da Escala Selecionada em Largura Total (100% Proporcional) -->
+      <div>
+        ${selected ? renderSelectedScheduleDetail(selected, isDirector, totalPositions, filledPositions, confirmedCount, swapCount) : `
+          <div class="glass-panel rounded-3xl p-10 text-center space-y-4 border border-slate-800">
+            <div class="w-14 h-14 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mx-auto text-amber-400">
+              <i data-lucide="calendar-plus" class="w-7 h-7"></i>
+            </div>
+            <div>
+              <h3 class="text-lg font-display font-extrabold text-white">Nenhum Culto ou Evento Cadastrado</h3>
+              <p class="text-xs text-slate-400 max-w-md mx-auto mt-1">
+                Crie a primeira escala de culto para escalar a equipe de mídia.
+              </p>
+            </div>
+            ${isDirector ? `
+              <button
+                type="button"
+                onclick="openNewScheduleModal()"
+                class="no-btn-scale inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shadow-sm transition">
+                <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                <span>Criar Primeiro Culto / Escala</span>
+              </button>
+            ` : ''}
+          </div>
+        `}
       </div>
     </div>
   `;
