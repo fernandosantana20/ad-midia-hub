@@ -108,30 +108,171 @@ function downloadReportSpreadsheet(filenameBase, headers, rows) {
   showToast('Arquivo CSV exportado com sucesso!', 'emerald');
 }
 
+function getExecutiveReportFilters() {
+  if (!state.executiveReportFilters || typeof state.executiveReportFilters !== 'object') {
+    state.executiveReportFilters = {
+      scheduleId: 'all',
+      sourceFilter: 'all', // 'all' | 'scheduled' | 'qr_present' | 'can_mark' | 'evaluated'
+      roleId: 'all',
+      congregation: 'all',
+      sort: 'name_asc', // 'name_asc' | 'name_desc' | 'date_desc' | 'date_asc' | 'xp_desc'
+      dateFrom: '',
+      dateTo: '',
+      search: ''
+    };
+  }
+  return state.executiveReportFilters;
+}
+
+function updateExecutiveReportFilter(field, value) {
+  const f = getExecutiveReportFilters();
+  f[field] = value || '';
+  renderApp();
+  if (field === 'search') {
+    const inp = document.getElementById('exec-rep-search-input');
+    if (inp) {
+      inp.focus();
+      try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
+    }
+  }
+}
+
+function resetExecutiveReportFilters() {
+  state.executiveReportFilters = {
+    scheduleId: 'all',
+    sourceFilter: 'all',
+    roleId: 'all',
+    congregation: 'all',
+    sort: 'name_asc',
+    dateFrom: '',
+    dateTo: '',
+    search: ''
+  };
+  renderApp();
+}
+
+function getFilteredMembersForReports() {
+  const f = getExecutiveReportFilters();
+  const targetSched = f.scheduleId && f.scheduleId !== 'all'
+    ? (state.schedules || []).find(s => s.id === f.scheduleId)
+    : null;
+  const q = (f.search || '').trim().toLowerCase();
+
+  let list = [...(state.members || [])];
+
+  if (f.sourceFilter === 'scheduled') {
+    if (targetSched) {
+      const ids = new Set((targetSched.assignments || []).map(a => a.memberId));
+      list = list.filter(m => ids.has(m.id));
+    } else {
+      const ids = new Set();
+      (state.schedules || []).forEach(s => (s.assignments || []).forEach(a => ids.add(a.memberId)));
+      list = list.filter(m => ids.has(m.id));
+    }
+  } else if (f.sourceFilter === 'qr_present') {
+    list = list.filter(m => {
+      const logs = m.attendanceLogs || [];
+      if (logs.length === 0) return false;
+      if (targetSched) {
+        return logs.some(l => l.scheduleId === targetSched.id || (l.date || '').startsWith(targetSched.date || '__'));
+      }
+      if (f.dateFrom || f.dateTo) {
+        return logs.some(l => {
+          const d = (l.date || '').slice(0, 10);
+          return (!f.dateFrom || d >= f.dateFrom) && (!f.dateTo || d <= f.dateTo);
+        });
+      }
+      return true;
+    });
+  } else if (f.sourceFilter === 'can_mark') {
+    list = list.filter(m => canMarkAttendanceUser(m));
+  } else if (f.sourceFilter === 'evaluated') {
+    list = list.filter(m => (m.starRating || 0) > 0 || (m.roleEvaluations || []).length > 0);
+  }
+
+  if (f.roleId && f.roleId !== 'all') {
+    list = list.filter(m => (m.skills || []).includes(f.roleId));
+  }
+
+  if (f.congregation && f.congregation !== 'all') {
+    list = list.filter(m => (m.congregation || '').trim() === f.congregation);
+  }
+
+  if (q) {
+    list = list.filter(m =>
+      (m.name || '').toLowerCase().includes(q) ||
+      (m.nickname || '').toLowerCase().includes(q) ||
+      (m.email || '').toLowerCase().includes(q) ||
+      (m.congregation || '').toLowerCase().includes(q) ||
+      (m.phone || '').includes(q)
+    );
+  }
+
+  if (f.sort === 'xp_desc') {
+    list.sort((a, b) => (getMemberGamificationStats(b.id)?.xp || 0) - (getMemberGamificationStats(a.id)?.xp || 0));
+  } else {
+    list = sortItemsByCriteria(list, f.sort || 'name_asc', m => m.name, m => m.createdAt || m.id);
+  }
+
+  return list;
+}
+
+function getExecutiveFilterSummaryText() {
+  const f = getExecutiveReportFilters();
+  const parts = [];
+  if (f.scheduleId !== 'all') {
+    const sc = (state.schedules || []).find(s => s.id === f.scheduleId);
+    if (sc) parts.push(`Culto: ${sc.title}`);
+  }
+  const srcMap = { scheduled: 'Escalados', qr_present: 'Presentes QR', can_mark: 'Marcam Freq.', evaluated: 'Avaliados' };
+  if (f.sourceFilter !== 'all' && srcMap[f.sourceFilter]) parts.push(`Filtro: ${srcMap[f.sourceFilter]}`);
+  if (f.roleId !== 'all') parts.push(`Função: ${getRoleById(f.roleId).shortName}`);
+  if (f.congregation !== 'all') parts.push(`Congregação: ${f.congregation}`);
+  if (f.dateFrom || f.dateTo) parts.push(`Período: ${f.dateFrom || '...'} a ${f.dateTo || '...'}`);
+  if (f.search) parts.push(`Busca: "${f.search}"`);
+  return parts.length > 0 ? `Filtros ativos: ${parts.join(' • ')}` : 'Todos os registros (sem filtro restritivo)';
+}
+
 function buildExecutiveReportDataset(reportKey) {
-  const members = state.members || [];
-  const roles = state.roles || [];
-  const schedules = state.schedules || [];
-  const equipments = state.equipments || [];
+  const f = getExecutiveReportFilters();
+  const filterNote = getExecutiveFilterSummaryText();
+  const q = (f.search || '').trim().toLowerCase();
+  const members = getFilteredMembersForReports();
+  const roles = (state.roles || []).filter(r =>
+    (f.roleId === 'all' || r.id === f.roleId) &&
+    (!q || (r.name || '').toLowerCase().includes(q) || (r.category || '').toLowerCase().includes(q) || (r.station || '').toLowerCase().includes(q))
+  );
+  const schedules = (state.schedules || []).filter(s => {
+    if (f.scheduleId !== 'all' && s.id !== f.scheduleId) return false;
+    if (f.dateFrom && (s.date || '') < f.dateFrom) return false;
+    if (f.dateTo && (s.date || '') > f.dateTo) return false;
+    if (q && !(s.title || '').toLowerCase().includes(q) && !(s.date || '').includes(q)) return false;
+    return true;
+  });
+  const equipments = (state.equipments || []).filter(eq => {
+    if (f.scheduleId !== 'all' && eq.scheduleId !== f.scheduleId) return false;
+    const holder = eq.checkedOutBy ? getMemberById(eq.checkedOutBy)?.name : '';
+    if (q && !(eq.name || '').toLowerCase().includes(q) && !(eq.code || '').toLowerCase().includes(q) && !(eq.category || '').toLowerCase().includes(q) && !(holder || '').toLowerCase().includes(q)) return false;
+    return true;
+  });
 
   // 1. Relatório Geral da Equipe & Voluntários
   if (reportKey === 'team_directory') {
-    const sorted = sortItemsByCriteria(members, 'name_asc', m => m.name);
-    const activeCount = sorted.filter(m => m.active !== false).length;
-    const withPhoto = sorted.filter(m => m.photoUrl).length;
-    const canMarkCount = sorted.filter(m => canMarkAttendanceUser(m)).length;
+    const activeCount = members.filter(m => m.active !== false).length;
+    const withPhoto = members.filter(m => m.photoUrl).length;
+    const canMarkCount = members.filter(m => canMarkAttendanceUser(m)).length;
     return {
       file: 'relatorio_equipe_voluntarios',
       title: 'Relatório Geral da Equipe & Voluntários',
-      subtitle: 'Diretório completo de voluntários, congregações, credenciais, funções e permissões',
+      subtitle: filterNote,
       kpis: [
-        { label: 'Total Voluntários', val: sorted.length },
+        { label: 'Voluntários Filtrados', val: members.length },
         { label: 'Ativos', val: activeCount },
         { label: 'Com Foto Perfil', val: withPhoto },
         { label: 'Marcam Frequência', val: canMarkCount }
       ],
       headers: ['Nome', 'Nível', 'Congregação', 'Cartão Nº', 'Telefone', 'E-mail', 'Funções Habilitadas', 'Marca Freq.'],
-      rows: sorted.map(m => [
+      rows: members.map(m => [
         m.name,
         getRoleTypeLabel(m.roleType),
         m.congregation || '--',
@@ -146,14 +287,17 @@ function buildExecutiveReportDataset(reportKey) {
 
   // 2. Relatório de Desempenho, Avaliações por Função & Ranking XP
   if (reportKey === 'performance_ranking') {
-    const rankings = getRankingsList();
+    const allowedIds = new Set(members.map(m => m.id));
+    let rankings = getRankingsList().filter(r => allowedIds.has(r.member.id));
+    if (f.sort === 'name_asc') rankings = sortItemsByCriteria(rankings, 'name_asc', r => r.member.name);
+    else if (f.sort === 'name_desc') rankings = sortItemsByCriteria(rankings, 'name_desc', r => r.member.name);
     const totalXp = rankings.reduce((a, r) => a + (r.xp || 0), 0);
     const evaluatedCount = members.filter(m => (m.starRating || 0) > 0 || (m.roleEvaluations || []).length > 0).length;
     const totalPres = rankings.reduce((a, r) => a + (r.qrCount || 0), 0);
     return {
       file: 'relatorio_desempenho_avaliacoes_xp',
       title: 'Relatório de Desempenho, Avaliações por Função & Ranking XP',
-      subtitle: 'Ranking oficial, assiduidade, nota geral e melhor função avaliada de cada voluntário',
+      subtitle: filterNote,
       kpis: [
         { label: 'Voluntários no Ranking', val: rankings.length },
         { label: 'Avaliados', val: evaluatedCount },
@@ -188,7 +332,7 @@ function buildExecutiveReportDataset(reportKey) {
     return {
       file: 'relatorio_escalas_cobertura',
       title: 'Relatório de Escalas, Cobertura & Histórico de Cultos',
-      subtitle: 'Resumo operacional de cultos ativos e arquivados, taxa de confirmação, trocas e reservas Standby',
+      subtitle: filterNote,
       kpis: [
         { label: 'Total Escalas', val: schedules.length },
         { label: 'Ativas / Histórico', val: `${activeCount} / ${histCount}` },
@@ -223,7 +367,7 @@ function buildExecutiveReportDataset(reportKey) {
     return {
       file: 'relatorio_patrimonio_equipamentos',
       title: 'Relatório de Patrimônio & Cautela de Equipamentos',
-      subtitle: 'Inventário de câmeras, lentes, rádios, gimbals e crachás com posse atual e histórico',
+      subtitle: filterNote,
       kpis: [
         { label: 'Total Itens', val: equipments.length },
         { label: 'Disponíveis', val: avail },
@@ -265,12 +409,12 @@ function buildExecutiveReportDataset(reportKey) {
     return {
       file: 'relatorio_aniversariantes_anual',
       title: 'Relatório de Aniversariantes — Calendário Anual',
-      subtitle: 'Todos os aniversariantes da equipe ordenados por mês e dia para planejamento de homenagens',
+      subtitle: filterNote,
       kpis: [
         { label: 'Com Data Cadastrada', val: parsed.length },
         { label: 'Sem Data no Perfil', val: members.length - parsed.length },
         { label: `No Mês (${monthNames[curMonth - 1]})`, val: thisMonthCount },
-        { label: 'Total Equipe', val: members.length }
+        { label: 'Voluntários Filtrados', val: members.length }
       ],
       headers: ['Mês', 'Dia/Mês', 'Voluntário', 'Idade no Ano', 'Congregação', 'WhatsApp'],
       rows: parsed.map(p => [
@@ -290,34 +434,25 @@ function buildExecutiveReportDataset(reportKey) {
     const rows = [];
     (studio.logisticsEvents || []).forEach(ev => {
       (ev.cards || []).forEach(c => {
-        rows.push([
-          `Logística: ${ev.title}`,
-          c.phase,
-          c.title,
-          `${c.format}${c.convert ? ` → ${c.convert}` : ''}`,
-          [c.captacao ? `Cap: ${c.captacao}` : '', c.edicao ? `Ed: ${c.edicao}` : '', c.publicacao ? `Pub: ${c.publicacao}` : ''].filter(Boolean).join(' | ') || '--',
-          c.ref1 || c.ref2 || '--'
-        ]);
+        const teamStr = [c.captacao ? `Cap: ${c.captacao}` : '', c.edicao ? `Ed: ${c.edicao}` : '', c.publicacao ? `Pub: ${c.publicacao}` : ''].filter(Boolean).join(' | ') || '--';
+        if (q && !`${ev.title} ${c.phase} ${c.title} ${teamStr}`.toLowerCase().includes(q)) return;
+        rows.push([`Logística: ${ev.title}`, c.phase, c.title, `${c.format}${c.convert ? ` → ${c.convert}` : ''}`, teamStr, c.ref1 || c.ref2 || '--']);
       });
     });
     (studio.trelloBoards?.cards || []).forEach(t => {
-      rows.push([
-        `Trello: ${t.board.toUpperCase()}`,
-        t.col.toUpperCase(),
-        t.title,
-        t.board.toUpperCase(),
-        t.owner || '--',
-        t.refLink || '--'
-      ]);
+      if (q && !`${t.board} ${t.col} ${t.title} ${t.owner || ''}`.toLowerCase().includes(q)) return;
+      rows.push([`Trello: ${t.board.toUpperCase()}`, t.col.toUpperCase(), t.title, t.board.toUpperCase(), t.owner || '--', t.refLink || '--']);
     });
     (state.contentMap || []).forEach(cm => {
+      if (f.scheduleId !== 'all' && cm.scheduleId !== f.scheduleId) return;
       const owner = cm.ownerId ? getMemberById(cm.ownerId)?.name : '--';
+      if (q && !`${cm.title} ${cm.channel || ''} ${owner || ''}`.toLowerCase().includes(q)) return;
       rows.push(['Mapa Geral', (cm.status || 'idea').toUpperCase(), cm.title, cm.channel || cm.format || '--', owner || '--', cm.link || '--']);
     });
     return {
       file: 'relatorio_producao_conteudo',
       title: 'Relatório de Produção, Logística de Conteúdo & Trello',
-      subtitle: 'Consolidado de todas as entregas planejadas (Stories, Reels, Carrosséis e Pautas)',
+      subtitle: filterNote,
       kpis: [
         { label: 'Total Entregas', val: rows.length },
         { label: 'Eventos Logística', val: (studio.logisticsEvents || []).length },
@@ -340,12 +475,12 @@ function buildExecutiveReportDataset(reportKey) {
     return {
       file: 'relatorio_cobertura_funcoes_gargalos',
       title: 'Relatório de Cobertura por Função & Gargalos de Treinamento',
-      subtitle: 'Identifica quais estações da mídia têm poucos voluntários habilitados e precisam de treinamento',
+      subtitle: filterNote,
       kpis: [
-        { label: 'Total Funções', val: roles.length },
+        { label: 'Funções Analisadas', val: roles.length },
         { label: 'Funções Críticas (≤2)', val: criticalCount },
         { label: 'Funções Saudáveis', val: roles.length - criticalCount },
-        { label: 'Total Voluntários', val: members.length }
+        { label: 'Voluntários Filtrados', val: members.length }
       ],
       headers: ['Função', 'Categoria', 'Estação', 'Qtd Habilitados', 'Situação', 'Voluntários Habilitados'],
       rows: roleStats.map(rs => [
@@ -360,12 +495,18 @@ function buildExecutiveReportDataset(reportKey) {
   }
 
   // 8. Relatório de Auditoria & Segurança da Nuvem
-  const audit = Array.isArray(state.cloudAuditLog) ? state.cloudAuditLog : [];
+  const audit = (Array.isArray(state.cloudAuditLog) ? state.cloudAuditLog : []).filter(a => {
+    const d = (a.at || '').slice(0, 10);
+    if (f.dateFrom && d && d < f.dateFrom) return false;
+    if (f.dateTo && d && d > f.dateTo) return false;
+    if (q && !(a.by || '').toLowerCase().includes(q)) return false;
+    return true;
+  });
   const privileged = members.filter(m => isPrivilegedUser(m) || m.canMarkAttendance);
   return {
     file: 'relatorio_auditoria_seguranca',
     title: 'Relatório de Auditoria & Segurança da Nuvem',
-    subtitle: 'Trilha das últimas gravações no banco em nuvem Vercel Blob e usuários com permissão elevada',
+    subtitle: filterNote,
     kpis: [
       { label: 'Versão Nuvem Atual', val: `v${state.cloudVersion || 0}` },
       { label: 'Eventos Auditoria', val: audit.length },
@@ -396,6 +537,11 @@ function generateExecutiveReportExcel(reportKey) {
 }
 
 function renderExecutiveReportsCatalog() {
+  const f = getExecutiveReportFilters();
+  const congregations = [...new Set((state.members || []).map(m => (m.congregation || '').trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'pt-BR'));
+  const filteredMembersCount = getFilteredMembersForReports().length;
+  const hasActiveFilters = f.scheduleId !== 'all' || f.sourceFilter !== 'all' || f.roleId !== 'all' || f.congregation !== 'all' || f.dateFrom || f.dateTo || f.search;
+
   const catalog = [
     { key: 'team_directory', title: 'Geral da Equipe & Voluntários', desc: 'Diretório completo com congregação, cartão, contatos, funções e permissões.', icon: 'users', tone: 'text-blue-400 bg-blue-500/15 border-blue-500/30' },
     { key: 'performance_ranking', title: 'Desempenho, Avaliações & XP', desc: 'Ranking XP, presenças QR, nota geral e médias por função avaliada.', icon: 'trophy', tone: 'text-amber-400 bg-amber-500/15 border-amber-500/30' },
@@ -416,12 +562,99 @@ function renderExecutiveReportsCatalog() {
             <span>Central Completa de Relatórios Gerenciais (8 Relatórios)</span>
           </h2>
           <p class="text-xs text-slate-400 mt-0.5">
-            Todos os dados do sistema prontos para imprimir em PDF ou exportar em Excel (.xlsx / .csv) em 1 clique.
+            Aplique os mesmos filtros de Frequência, Equipe, Função, Congregação, Culto e Período em todos os relatórios (PDF e Excel).
           </p>
         </div>
-        <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold uppercase bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 self-start sm:self-auto">
-          PDF + Excel
-        </span>
+        <div class="flex items-center gap-2 self-start sm:self-auto">
+          <span class="px-2.5 py-1 rounded-full text-[10px] font-extrabold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
+            ${filteredMembersCount} voluntários no filtro
+          </span>
+          ${hasActiveFilters ? `
+            <button type="button" onclick="resetExecutiveReportFilters()" class="no-btn-scale px-2.5 py-1 rounded-full text-[10px] font-bold bg-rose-500/15 text-rose-300 border border-rose-500/30 hover:bg-rose-500/25 transition">
+              Limpar Filtros
+            </button>
+          ` : ''}
+        </div>
+      </div>
+
+      <!-- Barra Completa de Filtros (Frequência, Equipe, Culto, Função, Congregação, Ordenação e Período) -->
+      <div class="p-4 rounded-2xl bg-slate-900/75 border border-slate-800 space-y-3">
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-cyan-300 mb-1">1. Escala / Culto</label>
+            <select onchange="updateExecutiveReportFilter('scheduleId', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white font-semibold">
+              <option value="all" ${f.scheduleId === 'all' ? 'selected' : ''}>Todos os Cultos (${(state.schedules || []).length})</option>
+              ${(state.schedules || []).map(s => `
+                <option value="${s.id}" ${f.scheduleId === s.id ? 'selected' : ''}>${formatDateBR(s.date).short} — ${escapeHTML(s.title)}</option>
+              `).join('')}
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-cyan-300 mb-1">2. Filtrar Voluntários / Frequência</label>
+            <select onchange="updateExecutiveReportFilter('sourceFilter', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white font-semibold">
+              <option value="all" ${f.sourceFilter === 'all' ? 'selected' : ''}>Todos os Voluntários (${(state.members || []).length})</option>
+              <option value="scheduled" ${f.sourceFilter === 'scheduled' ? 'selected' : ''}>Escalados no Culto</option>
+              <option value="qr_present" ${f.sourceFilter === 'qr_present' ? 'selected' : ''}>Apenas Presentes no QR Code</option>
+              <option value="can_mark" ${f.sourceFilter === 'can_mark' ? 'selected' : ''}>Autorizados a Marcar Frequência</option>
+              <option value="evaluated" ${f.sourceFilter === 'evaluated' ? 'selected' : ''}>Avaliados (Estrelas / Função)</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-amber-300 mb-1">3. Função / Estação</label>
+            <select onchange="updateExecutiveReportFilter('roleId', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white font-semibold">
+              <option value="all" ${f.roleId === 'all' ? 'selected' : ''}>Todas as Funções (${(state.roles || []).length})</option>
+              ${(state.roles || []).map(r => `
+                <option value="${r.id}" ${f.roleId === r.id ? 'selected' : ''}>${escapeHTML(r.shortName)}</option>
+              `).join('')}
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-amber-300 mb-1">4. Congregação</label>
+            <select onchange="updateExecutiveReportFilter('congregation', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white font-semibold">
+              <option value="all" ${f.congregation === 'all' ? 'selected' : ''}>Todas as Congregações (${congregations.length})</option>
+              ${congregations.map(c => `
+                <option value="${escapeHTML(c)}" ${f.congregation === c ? 'selected' : ''}>${escapeHTML(c)}</option>
+              `).join('')}
+            </select>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">5. Ordenação</label>
+            <select onchange="updateExecutiveReportFilter('sort', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white font-semibold">
+              <option value="name_asc" ${f.sort === 'name_asc' ? 'selected' : ''}>Ordem Alfabética (A a Z)</option>
+              <option value="name_desc" ${f.sort === 'name_desc' ? 'selected' : ''}>Ordem Alfabética (Z a A)</option>
+              <option value="date_desc" ${f.sort === 'date_desc' ? 'selected' : ''}>Data de Registro (Recentes)</option>
+              <option value="date_asc" ${f.sort === 'date_asc' ? 'selected' : ''}>Data de Registro (Antigos)</option>
+              <option value="xp_desc" ${f.sort === 'xp_desc' ? 'selected' : ''}>Maior Pontuação XP</option>
+            </select>
+          </div>
+
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">6. Período (De)</label>
+            <input type="date" value="${escapeHTML(f.dateFrom || '')}" onchange="updateExecutiveReportFilter('dateFrom', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white" />
+          </div>
+
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">7. Período (Até)</label>
+            <input type="date" value="${escapeHTML(f.dateTo || '')}" onchange="updateExecutiveReportFilter('dateTo', this.value)" class="w-full bg-slate-950 border border-slate-700 rounded-xl px-2.5 py-2 text-xs text-white" />
+          </div>
+
+          <div>
+            <label class="block text-[10px] font-bold uppercase tracking-wider text-slate-400 mb-1">8. Busca Livre</label>
+            <input
+              id="exec-rep-search-input"
+              type="text"
+              value="${escapeHTML(f.search || '')}"
+              oninput="updateExecutiveReportFilter('search', this.value)"
+              placeholder="Nome, equipamento, culto..."
+              class="w-full bg-slate-950 border border-slate-700 focus:border-amber-400 rounded-xl px-2.5 py-2 text-xs text-white focus:outline-none" />
+          </div>
+        </div>
       </div>
 
       <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
