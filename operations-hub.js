@@ -1492,3 +1492,297 @@ function renderSkalaMobileQrCard(member) {
     </div>
   `;
 }
+
+// ============================================================================
+// SISTEMA GRANULAR DE PERMISSÕES POR VOLUNTÁRIO (GESTÃO > PERMISSÕES)
+// Acessível para Desenvolvedor, Diretor e Líder
+// ============================================================================
+
+window.MEMBER_PERMISSION_DEFS = [
+  { key: 'markAttendance', group: 'Operação', label: 'Marcar Frequência (QR Code / Lista)', desc: 'Permite escanear QR Code e registrar presença de outros voluntários.', icon: 'qr-code' },
+  { key: 'manageEquipments', group: 'Operação', label: 'Gerenciar Equipamentos (Cautela)', desc: 'Permite registrar retirada e devolução de câmeras, rádios e itens.', icon: 'package' },
+  { key: 'manageContent', group: 'Operação', label: 'Editar Conteúdo & Storyboard', desc: 'Permite criar/editar pautas, Logística de Conteúdo, Organograma e Trello.', icon: 'clapperboard' },
+  { key: 'manageSchedules', group: 'Operação', label: 'Editar Escalas & Cultos', desc: 'Permite ajustar escalas, reservas Standby, avisos e turnos.', icon: 'calendar-check-2' },
+  { key: 'approveRegistrations', group: 'Operação', label: 'Aprovar Novos Cadastros', desc: 'Permite aprovar ou recusar voluntários na lista de espera.', icon: 'user-check' },
+  { key: 'viewDashboard', group: 'Telas', label: 'Ver Visão Geral (Torre de Controle)', desc: 'Libera acesso ao Dashboard em tempo real e indicadores da equipe.', icon: 'layout-dashboard' },
+  { key: 'viewMembers', group: 'Telas', label: 'Ver Tela de Voluntários', desc: 'Libera visualização da lista de voluntários e suas funções.', icon: 'users' },
+  { key: 'viewReports', group: 'Telas', label: 'Ver Relatórios & Cantina', desc: 'Libera acesso aos relatórios gerenciais e lista da cantina.', icon: 'file-spreadsheet' },
+  { key: 'viewEquipments', group: 'Telas', label: 'Ver Tela de Equipamentos', desc: 'Libera visualização do inventário de patrimônio e cautelas.', icon: 'package' },
+  { key: 'viewContentStudio', group: 'Telas', label: 'Ver Tela de Conteúdo & Storyboard', desc: 'Libera acesso à aba de Conteúdo, Organograma e Storyboard.', icon: 'clapperboard' }
+];
+
+function hasMemberPermission(member, permKey) {
+  if (!member) return false;
+  // Desenvolvedor, Diretor e Líder têm todas as permissões operacionais e de telas
+  if (member.roleType === 'developer' || member.roleType === 'director' || member.roleType === 'leader') {
+    return true;
+  }
+  const perms = (member.permissions && typeof member.permissions === 'object') ? member.permissions : {};
+  if (permKey === 'markAttendance') {
+    return Boolean(member.canMarkAttendance || perms.markAttendance);
+  }
+  return Boolean(perms[permKey]);
+}
+
+function getMemberActivePermissionCount(member) {
+  if (!member) return 0;
+  if (member.roleType === 'developer' || member.roleType === 'director' || member.roleType === 'leader') {
+    return window.MEMBER_PERMISSION_DEFS.length;
+  }
+  return window.MEMBER_PERMISSION_DEFS.filter(d => hasMemberPermission(member, d.key)).length;
+}
+
+function setPermissionsSearch(val) {
+  state.permissionsSearch = val || '';
+  renderApp();
+  const inp = document.getElementById('perm-search-input');
+  if (inp) {
+    inp.focus();
+    try { inp.setSelectionRange(inp.value.length, inp.value.length); } catch (_) {}
+  }
+}
+
+function openMemberPermissionsModal(memberId) {
+  const logged = getLoggedInUser();
+  if (!isPrivilegedUser(logged)) {
+    showToast('Apenas o Desenvolvedor, Diretor ou Líder podem editar permissões.', 'rose');
+    return;
+  }
+  const member = getMemberById(memberId);
+  const modal = document.getElementById('modal-member-permissions');
+  if (!member || !modal) return;
+
+  document.getElementById('perm-member-id').value = member.id;
+  document.getElementById('perm-member-name').textContent = member.name;
+  document.getElementById('perm-member-sub').textContent = `${getRoleTypeLabel(member.roleType)} • ${member.congregation || 'Templo Sede'} • Nota ${member.starRating || 0}/10`;
+
+  const grid = document.getElementById('perm-checkboxes-container');
+  const isPrivTarget = isPrivilegedUser(member);
+  const groups = ['Operação', 'Telas'];
+
+  if (grid) {
+    grid.innerHTML = (isPrivTarget ? `
+      <div class="p-3 rounded-xl bg-emerald-500/15 border border-emerald-500/35 text-xs text-emerald-200 font-semibold">
+        ✓ ${escapeHTML(member.name)} possui cargo de <strong>${getRoleTypeLabel(member.roleType)}</strong> e já tem acesso completo a todas as permissões abaixo automaticamente.
+      </div>
+    ` : '') + groups.map(grp => `
+      <div class="space-y-2">
+        <div class="text-[10px] font-extrabold uppercase tracking-wider text-amber-300 px-1">Permissões de ${grp}</div>
+        <div class="space-y-1.5">
+          ${window.MEMBER_PERMISSION_DEFS.filter(d => d.group === grp).map(def => {
+            const checked = hasMemberPermission(member, def.key);
+            return `
+              <label class="flex items-start gap-3 p-2.5 rounded-xl bg-slate-900/90 border ${checked ? 'border-emerald-500/45 bg-emerald-500/5' : 'border-slate-800'} hover:border-slate-700 cursor-pointer transition">
+                <input
+                  type="checkbox"
+                  name="member-perm-chk"
+                  value="${def.key}"
+                  ${checked ? 'checked' : ''}
+                  ${isPrivTarget ? 'disabled' : ''}
+                  class="mt-0.5 rounded border-slate-600 text-emerald-500 bg-slate-800" />
+                <div class="min-w-0 flex-1">
+                  <div class="text-xs font-bold text-white">${escapeHTML(def.label)}</div>
+                  <div class="text-[11px] text-slate-400">${escapeHTML(def.desc)}</div>
+                </div>
+              </label>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `).join('');
+  }
+
+  modal.classList.remove('hidden');
+  if (window.lucide) window.lucide.createIcons();
+}
+
+function closeMemberPermissionsModal() {
+  document.getElementById('modal-member-permissions')?.classList.add('hidden');
+}
+
+function handleSaveMemberPermissions(e) {
+  e.preventDefault();
+  const logged = getLoggedInUser();
+  if (!isPrivilegedUser(logged)) {
+    showToast('Acesso restrito à liderança.', 'rose');
+    return;
+  }
+  const memberId = document.getElementById('perm-member-id')?.value;
+  const member = getMemberById(memberId);
+  if (!member) return;
+
+  if (isPrivilegedUser(member)) {
+    closeMemberPermissionsModal();
+    return;
+  }
+
+  const checked = new Set(Array.from(document.querySelectorAll('input[name="member-perm-chk"]:checked')).map(n => n.value));
+  const perms = {};
+  window.MEMBER_PERMISSION_DEFS.forEach(def => {
+    perms[def.key] = checked.has(def.key);
+  });
+
+  member.permissions = perms;
+  member.canMarkAttendance = Boolean(perms.markAttendance);
+
+  saveData();
+  closeMemberPermissionsModal();
+  renderApp();
+  showToast(`🔐 Permissões de ${member.name} atualizadas (${checked.size} ativas)!`, 'emerald');
+}
+
+function renderPermissionsTab() {
+  const logged = getLoggedInUser();
+  if (!isPrivilegedUser(logged)) {
+    return renderMyAreaTab();
+  }
+  const cfg = getSystemConfig();
+  const q = (state.permissionsSearch || '').trim().toLowerCase();
+  const filterMode = state.permissionsFilter || 'all';
+
+  const sorted = sortItemsByCriteria(state.members || [], 'name_asc', m => m.name);
+  const withPermsCount = sorted.filter(m => !isPrivilegedUser(m) && getMemberActivePermissionCount(m) > 0).length;
+  const canMarkCount = sorted.filter(m => hasMemberPermission(m, 'markAttendance')).length;
+  const leadershipCount = sorted.filter(m => isPrivilegedUser(m)).length;
+
+  const filtered = sorted.filter(m => {
+    if (filterMode === 'delegated' && (isPrivilegedUser(m) || getMemberActivePermissionCount(m) === 0)) return false;
+    if (filterMode === 'can_mark' && !hasMemberPermission(m, 'markAttendance')) return false;
+    if (filterMode === 'standard' && (isPrivilegedUser(m) || getMemberActivePermissionCount(m) > 0)) return false;
+    if (!q) return true;
+    return (
+      (m.name || '').toLowerCase().includes(q) ||
+      (m.email || '').toLowerCase().includes(q) ||
+      (m.congregation || '').toLowerCase().includes(q)
+    );
+  });
+
+  return `
+    <div class="space-y-4 animate-view">
+      <!-- Breadcrumb & Cabeçalho -->
+      <div class="space-y-1.5">
+        <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+          <span>${escapeHTML(cfg.appName)}</span>
+          <i data-lucide="chevron-right" class="w-3 h-3"></i>
+          <span class="text-slate-300">Gestão &amp; Permissões</span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="shield-check" class="w-6 h-6 text-emerald-400"></i>
+              <span>Controle de Permissões por Voluntário</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Escolha um voluntário e clique em <strong>Editar Permissões</strong> para liberar marcação de frequência ou acesso a telas extras conforme o desempenho.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      <!-- 4 KPI Cards -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        ${[
+          { k: 'all', label: 'Total Voluntários', val: sorted.length, icon: 'users', tone: 'bg-blue-500/15 border-blue-500/25 text-blue-400' },
+          { k: 'delegated', label: 'Com Permissões Extras', val: withPermsCount, icon: 'key-round', tone: 'bg-amber-500/15 border-amber-500/25 text-amber-400' },
+          { k: 'can_mark', label: 'Marcam Frequência', val: canMarkCount, icon: 'qr-code', tone: 'bg-emerald-500/15 border-emerald-500/25 text-emerald-400' },
+          { k: 'standard', label: 'Acesso Padrão', val: sorted.length - leadershipCount - withPermsCount, icon: 'lock', tone: 'bg-slate-700/30 border-slate-700 text-slate-300' }
+        ].map(kpi => `
+          <button
+            type="button"
+            onclick="state.permissionsFilter = '${kpi.k}'; renderApp();"
+            class="no-btn-scale no-btn-upper rounded-2xl p-3.5 text-left border transition flex items-center justify-between gap-2 ${
+              filterMode === kpi.k
+                ? 'bg-slate-900/95 border-emerald-500 ring-1 ring-emerald-500/35 shadow'
+                : 'bg-slate-900/65 border-slate-800/90 hover:border-slate-700'
+            }">
+            <div>
+              <span class="block text-[11px] font-medium text-slate-400">${kpi.label}</span>
+              <span class="block text-2xl font-display font-extrabold text-white mt-1 leading-none">${kpi.val}</span>
+            </div>
+            <span class="w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${kpi.tone}">
+              <i data-lucide="${kpi.icon}" class="w-4 h-4"></i>
+            </span>
+          </button>
+        `).join('')}
+      </div>
+
+      <!-- Busca -->
+      <div class="glass-panel rounded-2xl p-4 border border-slate-800/90 flex flex-col sm:flex-row items-center gap-2.5">
+        <div class="relative flex-1 w-full">
+          <i data-lucide="search" class="w-4 h-4 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2"></i>
+          <input
+            id="perm-search-input"
+            type="text"
+            value="${escapeHTML(state.permissionsSearch || '')}"
+            oninput="setPermissionsSearch(this.value)"
+            placeholder="Buscar voluntário por nome, Gmail ou congregação..."
+            class="w-full bg-slate-950/90 border border-slate-800 focus:border-emerald-400 rounded-xl pl-9 pr-3 py-2 text-xs text-white focus:outline-none" />
+        </div>
+        ${(q || filterMode !== 'all') ? `
+          <button type="button" onclick="state.permissionsSearch = ''; state.permissionsFilter = 'all'; renderApp();" class="no-btn-scale text-xs font-bold text-amber-400 hover:underline shrink-0">Limpar filtros</button>
+        ` : ''}
+      </div>
+
+      <!-- Grade de Voluntários com Botão Editar Permissões -->
+      <div class="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3">
+        ${filtered.map(m => {
+          const isPriv = isPrivilegedUser(m);
+          const activePerms = window.MEMBER_PERMISSION_DEFS.filter(d => hasMemberPermission(m, d.key));
+          const stats = getMemberGamificationStats(m.id);
+
+          return `
+            <div class="rounded-2xl p-4 bg-slate-900/75 border ${isPriv ? 'border-emerald-500/35' : activePerms.length > 0 ? 'border-amber-500/35' : 'border-slate-800/90'} flex flex-col justify-between gap-3">
+              <div class="space-y-2.5">
+                <div class="flex items-start justify-between gap-2">
+                  <div class="flex items-center gap-2.5 min-w-0">
+                    ${renderMemberAvatar(m, 'w-10 h-10 rounded-full text-xs', false)}
+                    <div class="min-w-0">
+                      <h3 class="text-sm font-display font-bold text-white truncate">${escapeHTML(m.name)}</h3>
+                      <div class="flex items-center gap-1.5 text-[11px] text-slate-400">
+                        <span>${getRoleTypeLabel(m.roleType)}</span>
+                        <span>•</span>
+                        <span class="text-amber-300 font-bold">★ ${m.starRating || 0}/10</span>
+                        <span>•</span>
+                        <span class="text-cyan-300 font-mono">${stats ? stats.xp : 0} XP</span>
+                      </div>
+                    </div>
+                  </div>
+                  <span class="px-2 py-0.5 rounded-full text-[10px] font-extrabold shrink-0 ${
+                    isPriv
+                      ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/35'
+                      : activePerms.length > 0
+                      ? 'bg-amber-500/15 text-amber-300 border border-amber-500/35'
+                      : 'bg-slate-800 text-slate-400 border border-slate-700'
+                  }">
+                    ${isPriv ? 'Total' : `${activePerms.length} perm.`}
+                  </span>
+                </div>
+
+                <div class="flex flex-wrap gap-1">
+                  ${isPriv ? `
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold bg-emerald-500/10 text-emerald-300 border border-emerald-500/25">✓ Acesso completo da liderança</span>
+                  ` : activePerms.length > 0 ? activePerms.map(p => `
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-slate-950 text-emerald-300 border border-emerald-500/25">${escapeHTML(p.label)}</span>
+                  `).join('') : `
+                    <span class="text-[11px] text-slate-500 italic">Apenas acesso padrão de voluntário</span>
+                  `}
+                </div>
+              </div>
+
+              <div class="pt-2.5 border-t border-slate-800/80">
+                <button
+                  type="button"
+                  onclick="openMemberPermissionsModal('${m.id}')"
+                  class="no-btn-scale w-full py-2 px-3 rounded-xl ${isPriv ? 'bg-slate-800 text-slate-300' : 'bg-emerald-600 hover:bg-emerald-500 text-white'} font-bold text-xs flex items-center justify-center gap-1.5 transition">
+                  <i data-lucide="shield-check" class="w-3.5 h-3.5"></i>
+                  <span>${isPriv ? 'Ver Permissões (Cargo)' : 'Editar Permissões'}</span>
+                </button>
+              </div>
+            </div>
+          `;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}

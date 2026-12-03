@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v79-escalas-layout-proporcional-topo';
+const CACHE_NAME = 'ad-midia-hub-cache-v80-gestao-permissoes-granulares';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

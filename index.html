@@ -2110,6 +2110,36 @@
     </div>
   </div>
 
+  <!-- MODAL: EDITAR PERMISSÕES DE VOLUNTÁRIO (GESTÃO > PERMISSÕES) -->
+  <div id="modal-member-permissions" onclick="if(event.target === this) closeMemberPermissionsModal()" class="hidden fixed inset-0 z-[85] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-4">
+    <div class="glass-panel rounded-3xl max-w-xl w-full p-5 sm:p-6 border border-emerald-500/40 shadow-2xl animate-view space-y-4 max-h-[92vh] overflow-y-auto">
+      <div class="flex items-center justify-between pb-3 border-b border-slate-800">
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-emerald-500/15 border border-emerald-500/35 flex items-center justify-center text-emerald-400">
+            <i data-lucide="shield-check" class="w-5 h-5"></i>
+          </div>
+          <div>
+            <h3 id="perm-member-name" class="text-base font-display font-extrabold text-white">Permissões do Voluntário</h3>
+            <p id="perm-member-sub" class="text-[11px] text-slate-400"></p>
+          </div>
+        </div>
+        <button type="button" onclick="closeMemberPermissionsModal()" class="p-1.5 rounded-xl bg-slate-800 text-slate-400 hover:text-white">
+          <i data-lucide="x" class="w-4 h-4"></i>
+        </button>
+      </div>
+
+      <form onsubmit="handleSaveMemberPermissions(event)" class="space-y-4">
+        <input id="perm-member-id" type="hidden" />
+        <div id="perm-checkboxes-container" class="space-y-4"></div>
+
+        <div class="flex items-center justify-end gap-2 pt-3 border-t border-slate-800">
+          <button type="button" onclick="closeMemberPermissionsModal()" class="no-btn-scale px-4 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-semibold">Cancelar</button>
+          <button type="submit" class="no-btn-scale px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-extrabold shadow-sm transition">Salvar Permissões</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
   <script src="./data.js"></script>
   <script src="./content-studio.js"></script>
   <script src="./operations-hub.js"></script>

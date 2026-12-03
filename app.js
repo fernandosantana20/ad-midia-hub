@@ -450,7 +450,8 @@ function canMarkAttendanceUser(member = getEffectiveUser()) {
   return member.roleType === 'developer' || 
          member.roleType === 'director' || 
          member.roleType === 'leader' || 
-         member.canMarkAttendance === true;
+         member.canMarkAttendance === true ||
+         Boolean(member.permissions && member.permissions.markAttendance);
 }
 
 function toggleMemberAttendancePermission(memberId) {
@@ -479,10 +480,21 @@ function enforcePrivacyState() {
     state.activeTab = isPrivilegedUser(logged) ? 'schedules' : 'my_area';
   }
   if (!isPrivilegedUser(logged)) {
-    // Voluntário comum: trava no próprio perfil e na visão Equipe
+    // Voluntário comum: trava no próprio perfil e respeita permissões granulares concedidas pela liderança
     state.mode = 'team';
     state.activeMemberId = logged.id;
-    if (state.activeTab === 'members' || state.activeTab === 'reports' || state.activeTab === 'system_settings') {
+    const permCheck = (k) => (typeof hasMemberPermission === 'function' ? hasMemberPermission(logged, k) : false);
+    if (state.activeTab === 'permissions' || state.activeTab === 'system_settings') {
+      state.activeTab = 'my_area';
+    } else if (state.activeTab === 'members' && !permCheck('viewMembers')) {
+      state.activeTab = 'my_area';
+    } else if (state.activeTab === 'reports' && !permCheck('viewReports')) {
+      state.activeTab = 'my_area';
+    } else if (state.activeTab === 'equipments' && !permCheck('viewEquipments') && !permCheck('manageEquipments')) {
+      state.activeTab = 'my_area';
+    } else if (state.activeTab === 'content_studio' && !permCheck('viewContentStudio') && !permCheck('manageContent')) {
+      state.activeTab = 'my_area';
+    } else if (state.activeTab === 'dashboard' && !permCheck('viewDashboard')) {
       state.activeTab = 'my_area';
     }
   }
@@ -9373,7 +9385,8 @@ function renderMembersTab() {
   const logged = loggedUser;
   const effectiveUser = getEffectiveUser();
   const canManage = isPrivilegedUser(loggedUser) || isPrivilegedUser(effectiveUser);
-  if (!canManage) {
+  const canViewMembers = canManage || (typeof hasMemberPermission === 'function' && hasMemberPermission(loggedUser, 'viewMembers'));
+  if (!canViewMembers) {
     return renderMyAreaTab();
   }
   const isDirector = (state.mode === 'director' && isPrivilegedUser(loggedUser)) || canManage;
@@ -9732,6 +9745,16 @@ function renderMembersTab() {
                       class="no-btn-scale p-1.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/35 transition">
                       <i data-lucide="qr-code" class="w-3.5 h-3.5"></i>
                     </button>
+                    ${isPrivilegedUser(loggedUser) ? `
+                      <button
+                        type="button"
+                        onclick="openMemberPermissionsModal('${member.id}')"
+                        title="Gerenciar permissões de frequência e telas extras para este voluntário"
+                        class="no-btn-scale px-2.5 py-1.5 rounded-xl bg-indigo-500/15 hover:bg-indigo-500/25 text-indigo-300 border border-indigo-500/35 text-[11px] font-bold inline-flex items-center gap-1 transition">
+                        <i data-lucide="key-round" class="w-3.5 h-3.5"></i>
+                        <span>Permissões</span>
+                      </button>
+                    ` : ''}
                     ${(loggedUser?.roleType === 'developer' || loggedUser?.roleType === 'director') && member.roleType !== 'developer' && member.roleType !== 'director' ? `
                       <button
                         type="button"
@@ -11021,7 +11044,8 @@ function renderReportsAndCanteenTab() {
   const logged = loggedUser;
   const effectiveUser = getEffectiveUser();
   const canManage = isPrivilegedUser(loggedUser) || isPrivilegedUser(effectiveUser);
-  if (!canManage) {
+  const canViewReports = canManage || (typeof hasMemberPermission === 'function' && hasMemberPermission(loggedUser, 'viewReports'));
+  if (!canViewReports) {
     return renderMyAreaTab();
   }
   const cfg = getSystemConfig();
@@ -13767,30 +13791,42 @@ function renderSkalaSidebarContent() {
 
       <!-- Navegação Categorizada (Rolável) -->
       <div id="skala-sidebar-scroll" class="flex-1 overflow-y-auto px-3 space-y-4 pb-4">
-        <div class="space-y-1">
-          <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Dia a Dia</div>
-          ${navItem('dashboard', 'Visão Geral', 'layout-dashboard', { livePill: true })}
-          ${navItem('ranking', 'Destaques & Equipe', 'trophy', { iconColor: 'text-amber-400' })}
-          ${navItem('schedules', 'Escalas & Cultos', 'calendar-check-2', { count: totalSchedules })}
-          ${navItem('attendance', 'Presenças (quem chegou)', 'map-pin', { count: todayPresentCount, iconColor: 'text-emerald-400' })}
-          ${navItem('content_studio', 'Conteúdo & Storyboard', 'clapperboard', { iconColor: 'text-purple-400' })}
-        </div>
+        ${(() => {
+          const perm = (k) => canManage || (typeof hasMemberPermission === 'function' && hasMemberPermission(effectiveUser, k));
+          const canSeeDash = perm('viewDashboard');
+          const canSeeContent = perm('viewContentStudio') || perm('manageContent');
+          const canSeeMembers = perm('viewMembers');
+          const canSeeEquip = perm('viewEquipments') || perm('manageEquipments');
+          const canSeeReports = perm('viewReports');
+          const canSeePermissions = isPrivilegedUser(loggedUser);
+          return `
+            <div class="space-y-1">
+              <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Dia a Dia</div>
+              ${canSeeDash ? navItem('dashboard', 'Visão Geral', 'layout-dashboard', { livePill: true }) : ''}
+              ${navItem('ranking', 'Destaques & Equipe', 'trophy', { iconColor: 'text-amber-400' })}
+              ${navItem('schedules', 'Escalas & Cultos', 'calendar-check-2', { count: totalSchedules })}
+              ${navItem('attendance', 'Presenças (quem chegou)', 'map-pin', { count: todayPresentCount, iconColor: 'text-emerald-400' })}
+              ${canSeeContent ? navItem('content_studio', 'Conteúdo & Storyboard', 'clapperboard', { iconColor: 'text-purple-400' }) : ''}
+            </div>
 
-        <div class="space-y-1">
-          <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Cadastros</div>
-          ${canManage ? navItem('members', 'Voluntários', 'users', { count: totalMembers, badgeText: (state.pendingRegistrations || []).length > 0 ? `+${state.pendingRegistrations.length}⏳` : '' }) : ''}
-          ${navItem('roles', 'Funções & Estações', 'layers', { count: state.roles.length })}
-          ${navItem('equipments', 'Equipamentos & Cautela', 'package', { count: (state.equipments || []).length, iconColor: 'text-amber-400' })}
-          ${navItem('my_area', 'Meu Perfil & Credencial', 'smartphone')}
-        </div>
+            <div class="space-y-1">
+              <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Cadastros</div>
+              ${canSeeMembers ? navItem('members', 'Voluntários', 'users', { count: totalMembers, badgeText: (state.pendingRegistrations || []).length > 0 ? `+${state.pendingRegistrations.length}⏳` : '' }) : ''}
+              ${navItem('roles', 'Funções & Estações', 'layers', { count: state.roles.length })}
+              ${canSeeEquip ? navItem('equipments', 'Equipamentos & Cautela', 'package', { count: (state.equipments || []).length, iconColor: 'text-amber-400' }) : ''}
+              ${navItem('my_area', 'Meu Perfil & Credencial', 'smartphone')}
+            </div>
 
-        ${canManage || isDev ? `
-          <div class="space-y-1">
-            <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Gestão &amp; Resultados</div>
-            ${canManage ? navItem('reports', 'Relatórios & Cantina', 'file-spreadsheet', { iconColor: 'text-amber-400' }) : ''}
-            ${isDev ? navItem('system_settings', 'Config. Sistema', 'settings', { badgeText: 'DEV', iconColor: 'text-amber-400' }) : ''}
-          </div>
-        ` : ''}
+            ${canSeeReports || canSeePermissions || isDev ? `
+              <div class="space-y-1">
+                <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Gestão &amp; Resultados</div>
+                ${canSeeReports ? navItem('reports', 'Relatórios & Cantina', 'file-spreadsheet', { iconColor: 'text-amber-400' }) : ''}
+                ${canSeePermissions ? navItem('permissions', 'Permissões', 'shield-check', { iconColor: 'text-emerald-400' }) : ''}
+                ${isDev ? navItem('system_settings', 'Config. Sistema', 'settings', { badgeText: 'DEV', iconColor: 'text-amber-400' }) : ''}
+              </div>
+            ` : ''}
+          `;
+        })()}
       </div>
 
       <!-- Rodapé Fixo: Status Nuvem + Usuário Logado -->
@@ -13851,6 +13887,7 @@ function renderSkalaTopBar() {
     equipments: 'Equipamentos & Cautela de Patrimônio',
     my_area: 'Meu Perfil & Credencial Digital',
     reports: 'Relatórios Oficiais & Lista da Cantina',
+    permissions: 'Controle de Permissões por Voluntário',
     system_settings: 'Configurações do Sistema (Desenvolvedor)'
   };
   const pageTitle = tabTitles[state.activeTab] || 'Painel de Gestão';
@@ -13985,6 +14022,8 @@ function renderApp() {
     mainContent = renderAttendanceTab();
   } else if (state.activeTab === 'reports') {
     mainContent = renderReportsAndCanteenTab();
+  } else if (state.activeTab === 'permissions') {
+    mainContent = renderPermissionsTab();
   } else if (state.activeTab === 'ranking') {
     mainContent = renderRankingTab();
   } else if (state.activeTab === 'system_settings') {
@@ -14175,6 +14214,7 @@ function renderQuickSearchResults(rawQuery = '') {
     { id: 'content_studio', label: 'Conteúdo & Storyboard', sub: 'Logística de Conteúdo, Organograma, Trello e Storyboard', icon: 'clapperboard' },
     { id: 'attendance', label: 'Frequência & QR', sub: 'Presenças em tempo real e scanner', icon: 'qr-code' },
     ...(canManage ? [{ id: 'reports', label: 'Relatórios & Cantina', sub: 'PDFs e listas oficiais', icon: 'file-spreadsheet' }] : []),
+    ...(isPrivilegedUser(loggedUser) ? [{ id: 'permissions', label: 'Permissões', sub: 'Gerenciar acessos e telas por voluntário', icon: 'shield-check' }] : []),
     { id: 'my_area', label: 'Meu Perfil & Credencial', sub: 'Minhas escalas e QR pessoal', icon: 'smartphone' },
     ...(isDev ? [{ id: 'system_settings', label: 'Config. Sistema (Dev)', sub: 'Personalização, OAuth e Auditoria', icon: 'settings' }] : [])
   ].filter(t => !q || t.label.toLowerCase().includes(q) || t.sub.toLowerCase().includes(q));
@@ -14299,6 +14339,7 @@ document.addEventListener('keydown', (e) => {
     closeTrelloCardModal();
     closeEquipmentModal();
     closeEquipmentCheckoutModal();
+    closeMemberPermissionsModal();
   }
 });
 
