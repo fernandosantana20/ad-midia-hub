@@ -9072,6 +9072,9 @@ function renderMyAreaTab() {
         </div>
       </div>
 
+      <!-- Credencial Digital QR Code (Modelo Mobile SkalaCrew) -->
+      ${renderSkalaMobileQrCard(member)}
+
       <!-- VOLUTS FEATURE: Bloqueio de Datas / Indisponibilidade & Mural de Substituições -->
       <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
         
@@ -13008,6 +13011,9 @@ function renderDashboardTab() {
 
       <!-- Fila de Aprovação de Novos Cadastros (se houver pendentes) -->
       ${renderPendingRegistrationsPanel()}
+
+      <!-- Torre de Controle Ao Vivo (Modelo SkalaCrew: Efetivo, QR, Cautelas, Setores e Telemetria) -->
+      ${renderControlTowerPanel()}
 
       <!-- Aniversariantes da Semana e do Mês (Sempre à mostra, sem ocultar) -->
       ${renderBirthdayWidget()}

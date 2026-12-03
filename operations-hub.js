@@ -1250,3 +1250,245 @@ function renderPendingRegistrationsPanel() {
     </div>
   `;
 }
+
+// ============================================================================
+// TORRE DE CONTROLE AO VIVO (DASHBOARD — MODELO SKALACREW)
+// ============================================================================
+
+function renderControlTowerPanel() {
+  const activeSchedules = (state.schedules || []).filter(s => !isScheduleInHistory(s));
+  const focusSched = activeSchedules[0] || (state.schedules || [])[0] || null;
+  const cfg = getSystemConfig();
+
+  const assignedCount = focusSched ? (focusSched.assignments || []).length : 0;
+  const targetCount = focusSched ? getScheduleTargetPositions(focusSched) : (state.roles || []).length;
+  const standbyCount = focusSched ? (focusSched.standby || []).length : 0;
+
+  const todayIso = getTodayIsoLocal();
+  const presentToday = (state.members || []).filter(m =>
+    (m.attendanceLogs || []).some(l => (l.date || '').startsWith(todayIso))
+  );
+  const presentPct = assignedCount > 0 ? Math.min(100, Math.round((presentToday.length / assignedCount) * 100)) : 0;
+
+  const eqList = Array.isArray(state.equipments) ? state.equipments : [];
+  const activeCautelas = eqList.filter(e => e.status === 'in_use');
+  const availEqCount = eqList.filter(e => e.status === 'available').length;
+
+  const studio = getContentStudio();
+  const activeEvt = (studio.logisticsEvents || [])[0];
+  const logCards = activeEvt ? (activeEvt.cards || []) : [];
+  const logDone = logCards.filter(c => c.done).length;
+  const logPct = logCards.length > 0 ? Math.round((logDone / logCards.length) * 100) : 0;
+
+  // Ocupação por Setor / Categoria de Função
+  const categories = [...new Set((state.roles || []).map(r => r.category).filter(Boolean))];
+  const sectorRows = categories.map(cat => {
+    const catRoles = (state.roles || []).filter(r => r.category === cat);
+    const catRoleIds = new Set(catRoles.map(r => r.id));
+    const filled = focusSched
+      ? (focusSched.assignments || []).filter(a => catRoleIds.has(a.roleId) && a.memberId).length
+      : 0;
+    const total = catRoles.length || 1;
+    const pct = Math.min(100, Math.round((filled / total) * 100));
+    return { cat, filled, total, pct };
+  });
+
+  // Telemetria de Campo (QR Code + Cautelas + Confirmações)
+  const telemetry = [];
+  (state.members || []).forEach(m => {
+    (m.attendanceLogs || []).slice(-3).forEach(l => {
+      telemetry.push({
+        member: m,
+        name: m.name,
+        detail: `Check-in QR Code • ${l.eventTitle || 'Culto'}`,
+        time: l.time || (l.date ? l.date.slice(0, 10) : 'hoje'),
+        sortKey: `${l.date || ''} ${l.time || ''}`,
+        tone: 'text-emerald-400'
+      });
+    });
+  });
+  eqList.forEach(eq => {
+    (eq.history || []).slice(0, 3).forEach(h => {
+      telemetry.push({
+        member: (state.members || []).find(m => m.name === h.by) || null,
+        name: h.by || 'Equipe',
+        detail: `${h.action === 'Retirado' ? 'Cautela vinculada' : 'Cautela devolvida'} • ${eq.name}`,
+        time: h.at || '',
+        sortKey: h.at || '',
+        tone: h.action === 'Retirado' ? 'text-amber-300' : 'text-cyan-300'
+      });
+    });
+  });
+  if (focusSched) {
+    (focusSched.assignments || []).filter(a => a.status === 'confirmed').slice(0, 4).forEach(a => {
+      const m = getMemberById(a.memberId);
+      const r = getRoleById(a.roleId);
+      if (m) {
+        telemetry.push({
+          member: m,
+          name: m.name,
+          detail: `Escala confirmada • ${r.shortName}`,
+          time: focusSched.startTime || 'Confirmado',
+          sortKey: focusSched.date || '',
+          tone: 'text-purple-300'
+        });
+      }
+    });
+  }
+  const feedItems = telemetry.slice(0, 5);
+
+  return `
+    <div class="rounded-3xl p-4 sm:p-5 bg-[#090f1d] border border-slate-800/90 shadow-lg space-y-4">
+      <!-- Cabeçalho Torre de Controle -->
+      <div class="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 pb-3 border-b border-slate-800/80">
+        <div>
+          <div class="flex flex-wrap items-center gap-2 text-[10px] font-extrabold uppercase tracking-wider">
+            <span class="text-emerald-400">OPERAÇÃO ATIVA • ${escapeHTML(cfg.churchName || 'ASSEMBLEIA DE DEUS')}</span>
+            <span class="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">● EM CAMPO</span>
+          </div>
+          <h2 class="text-base sm:text-lg font-display font-extrabold text-white mt-1">
+            Torre de Controle — ${focusSched ? escapeHTML(focusSched.title) : 'Efetivo, Presenças QR & Cautelas'}
+          </h2>
+        </div>
+
+        ${focusSched ? `
+          <div class="flex items-center gap-2 shrink-0">
+            <span class="px-3 py-1.5 rounded-xl bg-emerald-500/10 border border-emerald-500/30 text-emerald-300 font-mono text-[11px] font-bold">
+              ● ${formatDateBR(focusSched.date).short} • ${escapeHTML(focusSched.startTime || '19:30')}
+            </span>
+          </div>
+        ` : ''}
+      </div>
+
+      <!-- 4 KPIs Ao Vivo (Estilo SkalaCrew) -->
+      <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <button type="button" onclick="setActiveTab('schedules')" class="no-btn-scale no-btn-upper text-left rounded-2xl p-3.5 bg-slate-900/80 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 transition">
+          <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Voluntários Escalados</span>
+          <div class="text-2xl font-display font-extrabold text-white mt-1 leading-none">${assignedCount} / ${targetCount}</div>
+          <span class="block text-[11px] text-emerald-400 font-semibold mt-1.5">+${standbyCount} em Reserva (Standby)</span>
+        </button>
+
+        <button type="button" onclick="setActiveTab('attendance')" class="no-btn-scale no-btn-upper text-left rounded-2xl p-3.5 bg-slate-900/80 hover:bg-slate-900 border border-slate-800 hover:border-emerald-500/40 transition">
+          <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Em Posto (QR Code)</span>
+          <div class="flex items-baseline gap-1.5 mt-1">
+            <span class="text-2xl font-display font-extrabold text-emerald-400 leading-none">${presentToday.length}</span>
+            <span class="text-xs font-bold text-emerald-300/80">(${presentPct}%)</span>
+          </div>
+          <span class="block text-[11px] text-slate-400 mt-1.5">Presenças registradas hoje</span>
+        </button>
+
+        <button type="button" onclick="setActiveTab('equipments')" class="no-btn-scale no-btn-upper text-left rounded-2xl p-3.5 bg-slate-900/80 hover:bg-slate-900 border border-slate-800 hover:border-amber-500/40 transition">
+          <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Cautelas em Campo</span>
+          <div class="flex items-baseline gap-1.5 mt-1">
+            <span class="text-2xl font-display font-extrabold text-amber-400 leading-none">${activeCautelas.length}</span>
+            <span class="text-xs font-bold text-slate-300">ativos</span>
+          </div>
+          <span class="block text-[11px] text-cyan-400 mt-1.5">${availEqCount} disponíveis no patrimônio</span>
+        </button>
+
+        <button type="button" onclick="setActiveTab('content_studio')" class="no-btn-scale no-btn-upper text-left rounded-2xl p-3.5 bg-slate-900/80 hover:bg-slate-900 border border-slate-800 hover:border-purple-500/40 transition">
+          <span class="block text-[10px] font-bold uppercase tracking-wider text-slate-400">Conteúdo &amp; Logística</span>
+          <div class="flex items-baseline gap-1.5 mt-1">
+            <span class="text-2xl font-display font-extrabold text-emerald-300 leading-none">${logDone} / ${logCards.length}</span>
+          </div>
+          <span class="block text-[11px] text-purple-300 mt-1.5">${logPct}% das entregas concluídas</span>
+        </button>
+      </div>
+
+      <!-- Painel Inferior: Ocupação por Setor + Telemetria de Campo em Tempo Real -->
+      <div class="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+        <!-- Esquerda: Ocupação por Setor (Barras Verdes Neon) -->
+        <div class="lg:col-span-6 rounded-2xl p-4 bg-slate-900/70 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-200">Ocupação por Setor &amp; Categoria</span>
+            <span class="text-[10px] font-bold uppercase text-emerald-400">${sectorRows.length} setores monitorados</span>
+          </div>
+
+          <div class="space-y-3">
+            ${sectorRows.map(s => `
+              <div class="space-y-1">
+                <div class="flex items-center justify-between text-xs">
+                  <span class="font-semibold text-slate-200 truncate">${escapeHTML(s.cat)}</span>
+                  <span class="font-mono text-[11px] font-bold ${s.pct >= 80 ? 'text-emerald-400' : 'text-amber-300'} shrink-0 ml-2">${s.filled} / ${s.total} (${s.pct}%)</span>
+                </div>
+                <div class="w-full h-2 rounded-full bg-slate-950 overflow-hidden border border-slate-800/80">
+                  <div class="h-full rounded-full transition-all duration-500 ${s.pct >= 80 ? 'bg-gradient-to-r from-emerald-500 to-teal-300' : 'bg-gradient-to-r from-amber-500 to-emerald-400'}" style="width: ${s.pct}%"></div>
+                </div>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- Direita: Telemetria de Campo (QR Code + Cautelas) -->
+        <div class="lg:col-span-6 rounded-2xl p-4 bg-slate-900/70 border border-slate-800 space-y-3">
+          <div class="flex items-center justify-between gap-2">
+            <span class="text-[11px] font-extrabold uppercase tracking-wider text-slate-200">Telemetria de Campo (QR Code + Cautelas)</span>
+            <span class="text-[10px] font-bold uppercase text-cyan-400">● Tempo Real</span>
+          </div>
+
+          <div class="space-y-2">
+            ${feedItems.length === 0 ? `
+              <div class="text-xs text-slate-500 italic py-4 text-center">Os registros de QR Code, cautelas de equipamentos e confirmações aparecerão aqui ao vivo.</div>
+            ` : feedItems.map(ev => `
+              <div class="flex items-center justify-between gap-2.5 p-2 rounded-xl bg-slate-950/75 border border-slate-800/80">
+                <div class="flex items-center gap-2.5 min-w-0">
+                  ${ev.member ? renderMemberAvatar(ev.member, 'w-8 h-8 rounded-full text-[10px]', false) : `<div class="w-8 h-8 rounded-full bg-slate-800 text-slate-300 flex items-center justify-center text-[10px] font-bold shrink-0">EQ</div>`}
+                  <div class="min-w-0">
+                    <div class="text-xs font-bold text-white truncate">${escapeHTML(ev.name)}</div>
+                    <div class="text-[11px] text-slate-400 truncate">${escapeHTML(ev.detail)}</div>
+                  </div>
+                </div>
+                <span class="font-mono text-[10px] font-bold shrink-0 ${ev.tone}">${escapeHTML(ev.time)}</span>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// CREDENCIAL DIGITAL QR CODE (ESTILO MOBILE SKALACREW — MEU PERFIL)
+// ============================================================================
+
+function renderSkalaMobileQrCard(member) {
+  if (!member) return '';
+  const activeCautelas = (state.equipments || []).filter(e => e.status === 'in_use' && e.checkedOutBy === member.id);
+  const qrUrl = getQrCodeImageUrl(member.qrToken || `ADMIDIA-${member.id}`, 220);
+
+  return `
+    <div class="rounded-3xl p-5 bg-[#090f1d] border border-emerald-500/35 shadow-lg flex flex-col sm:flex-row items-center justify-between gap-5">
+      <div class="space-y-2.5 text-center sm:text-left flex-1 min-w-0">
+        <div class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-extrabold uppercase tracking-wider">
+          <span>●</span>
+          <span>Credencial Digital Oficial • QR Code</span>
+        </div>
+        <h3 class="text-lg sm:text-xl font-display font-extrabold text-white truncate">${escapeHTML(member.name)}</h3>
+        ${activeCautelas.length > 0 ? `
+          <div class="inline-flex flex-wrap items-center gap-1.5 px-3 py-1.5 rounded-xl bg-cyan-500/15 border border-cyan-500/35 text-cyan-200 text-xs font-bold">
+            <i data-lucide="package" class="w-3.5 h-3.5 text-cyan-400"></i>
+            <span>Em posse: ${activeCautelas.map(e => escapeHTML(e.name)).join(' + ')}</span>
+          </div>
+        ` : `
+          <p class="text-xs text-slate-400">Apresente este QR Code na chegada ao culto para registrar sua presença (+150 XP) e liberar a lista da cantina.</p>
+        `}
+        <div class="flex flex-wrap items-center justify-center sm:justify-start gap-2 pt-1">
+          <span class="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 font-mono text-[11px] font-bold text-emerald-300">
+            ${escapeHTML(member.qrToken || 'ADMIDIA-QR')}
+          </span>
+          <button
+            type="button"
+            onclick="openQrModal('${member.id}')"
+            class="no-btn-scale px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition">
+            Ampliar / Baixar QR
+          </button>
+        </div>
+      </div>
+
+      <div class="p-3 rounded-2xl bg-white shadow-xl border-4 border-emerald-500/40 shrink-0 cursor-pointer" onclick="openQrModal('${member.id}')" title="Clique para ampliar">
+        <img src="${qrUrl}" alt="QR Code de ${escapeHTML(member.name)}" class="w-32 h-32 sm:w-36 sm:h-36 object-contain" />
+      </div>
+    </div>
+  `;
+}

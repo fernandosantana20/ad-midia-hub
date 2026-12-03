@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v77-filtros-completos-8-relatorios';
+const CACHE_NAME = 'ad-midia-hub-cache-v78-torre-de-controle-credencial-qr';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
