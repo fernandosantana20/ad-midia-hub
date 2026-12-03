@@ -486,6 +486,8 @@ function enforcePrivacyState() {
     const permCheck = (k) => (typeof hasMemberPermission === 'function' ? hasMemberPermission(logged, k) : false);
     if (state.activeTab === 'permissions' || state.activeTab === 'system_settings') {
       state.activeTab = 'my_area';
+    } else if (state.activeTab === 'registrations' && !permCheck('approveRegistrations')) {
+      state.activeTab = 'my_area';
     } else if (state.activeTab === 'members' && !permCheck('viewMembers')) {
       state.activeTab = 'my_area';
     } else if (state.activeTab === 'reports' && !permCheck('viewReports')) {
@@ -13798,7 +13800,9 @@ function renderSkalaSidebarContent() {
           const canSeeMembers = perm('viewMembers');
           const canSeeEquip = perm('viewEquipments') || perm('manageEquipments');
           const canSeeReports = perm('viewReports');
+          const canSeeRegistrations = isPrivilegedUser(loggedUser) || perm('approveRegistrations');
           const canSeePermissions = isPrivilegedUser(loggedUser);
+          const pendingRegCount = (state.pendingRegistrations || []).length;
           return `
             <div class="space-y-1">
               <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Dia a Dia</div>
@@ -13811,7 +13815,8 @@ function renderSkalaSidebarContent() {
 
             <div class="space-y-1">
               <div class="px-2.5 text-[10px] font-bold uppercase tracking-widest text-slate-500 mb-1">Cadastros</div>
-              ${canSeeMembers ? navItem('members', 'Voluntários', 'users', { count: totalMembers, badgeText: (state.pendingRegistrations || []).length > 0 ? `+${state.pendingRegistrations.length}⏳` : '' }) : ''}
+              ${canSeeMembers ? navItem('members', 'Voluntários', 'users', { count: totalMembers }) : ''}
+              ${canSeeRegistrations ? navItem('registrations', 'Solicitações de Cadastro', 'user-plus', { count: pendingRegCount, iconColor: pendingRegCount > 0 ? 'text-amber-400' : 'text-cyan-400' }) : ''}
               ${navItem('roles', 'Funções & Estações', 'layers', { count: state.roles.length })}
               ${canSeeEquip ? navItem('equipments', 'Equipamentos & Cautela', 'package', { count: (state.equipments || []).length, iconColor: 'text-amber-400' }) : ''}
               ${navItem('my_area', 'Meu Perfil & Credencial', 'smartphone')}
@@ -13883,6 +13888,7 @@ function renderSkalaTopBar() {
     attendance: 'Presenças & Check-in por QR Code',
     content_studio: 'Conteúdo, Organograma & Storyboard',
     members: 'Gerenciamento de Voluntários',
+    registrations: 'Solicitações de Cadastro (Lista de Espera)',
     roles: 'Estações & Funções da Mídia',
     equipments: 'Equipamentos & Cautela de Patrimônio',
     my_area: 'Meu Perfil & Credencial Digital',
@@ -14000,6 +14006,11 @@ function renderApp() {
     root.innerHTML = renderGmailLoginScreen();
     if (window.lucide) window.lucide.createIcons();
     initGoogleSignInWidget();
+    try {
+      if (typeof window !== 'undefined' && window.location && String(window.location.search || '').includes('cadastro=1')) {
+        toggleLoginRegisterView(true);
+      }
+    } catch (_) {}
     return;
   }
 
@@ -14012,6 +14023,8 @@ function renderApp() {
     mainContent = renderMyAreaTab();
   } else if (state.activeTab === 'members') {
     mainContent = renderMembersTab();
+  } else if (state.activeTab === 'registrations') {
+    mainContent = renderRegistrationsTab();
   } else if (state.activeTab === 'roles') {
     mainContent = renderRolesTab();
   } else if (state.activeTab === 'equipments') {

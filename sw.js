@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v80-gestao-permissoes-granulares';
+const CACHE_NAME = 'ad-midia-hub-cache-v81-aba-solicitacoes-cadastro-visivel';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

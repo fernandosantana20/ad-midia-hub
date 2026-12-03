@@ -1123,10 +1123,14 @@ function renderDevMasterVaultSection() {
 // FILA DE APROVAÇÃO DE NOVOS CADASTROS (DESENVOLVEDOR, DIRETOR OU LÍDER)
 // ============================================================================
 
+function canApproveRegistrations(user) {
+  return isPrivilegedUser(user) || (typeof hasMemberPermission === 'function' && hasMemberPermission(user, 'approveRegistrations'));
+}
+
 function approvePendingRegistration(reqId) {
   const logged = getLoggedInUser();
-  if (!isPrivilegedUser(logged)) {
-    showToast('Apenas o Desenvolvedor, Diretor ou Líder podem aprovar novos cadastros.', 'rose');
+  if (!canApproveRegistrations(logged)) {
+    showToast('Apenas o Desenvolvedor, Diretor, Líder ou quem tem permissão podem aprovar novos cadastros.', 'rose');
     return;
   }
   const list = Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [];
@@ -1173,8 +1177,8 @@ function approvePendingRegistration(reqId) {
 
 function rejectPendingRegistration(reqId) {
   const logged = getLoggedInUser();
-  if (!isPrivilegedUser(logged)) {
-    showToast('Apenas o Desenvolvedor, Diretor ou Líder podem recusar solicitações.', 'rose');
+  if (!canApproveRegistrations(logged)) {
+    showToast('Apenas o Desenvolvedor, Diretor, Líder ou quem tem permissão podem recusar solicitações.', 'rose');
     return;
   }
   const list = Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [];
@@ -1187,7 +1191,7 @@ function rejectPendingRegistration(reqId) {
 }
 
 function renderPendingRegistrationsPanel() {
-  if (!isPrivilegedUser(getLoggedInUser())) return '';
+  if (!canApproveRegistrations(getLoggedInUser())) return '';
   const list = Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [];
   if (list.length === 0) return '';
 
@@ -1783,6 +1787,128 @@ function renderPermissionsTab() {
           `;
         }).join('')}
       </div>
+    </div>
+  `;
+}
+
+// ============================================================================
+// ABA DEDICADA: SOLICITAÇÕES DE CADASTRO (SEMPRE VISÍVEL + LINK DIRETO)
+// ============================================================================
+
+function getPublicRegistrationInviteUrl() {
+  return `${getAppBaseUrl()}/?cadastro=1`;
+}
+
+function copyRegistrationInviteLink() {
+  const url = getPublicRegistrationInviteUrl();
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(url).then(() => {
+      showToast('🔗 Link de Solicitação de Cadastro copiado!', 'emerald');
+    }).catch(() => {
+      prompt('Copie o link de solicitação de cadastro:', url);
+    });
+  } else {
+    prompt('Copie o link de solicitação de cadastro:', url);
+  }
+}
+
+function shareRegistrationInviteWhatsApp() {
+  const cfg = getSystemConfig();
+  const url = getPublicRegistrationInviteUrl();
+  const msg = encodeURIComponent(
+    `🙌 *SOLICITAÇÃO DE CADASTRO — ${cfg.appName || 'AD MÍDIA HUB'}*\n\n` +
+    `Quer fazer parte da equipe de voluntários da Mídia da ${cfg.churchName || 'Assembleia de Deus'}?\n\n` +
+    `Clique no link abaixo, preencha seus dados e escolha suas funções:\n` +
+    `🔗 ${url}\n\n` +
+    `_Após enviar, seu cadastro entrará na lista de espera para aprovação da liderança._`
+  );
+  window.open(`https://wa.me/?text=${msg}`, '_blank');
+}
+
+function renderRegistrationsTab() {
+  const logged = getLoggedInUser();
+  const canApprove = isPrivilegedUser(logged) || (typeof hasMemberPermission === 'function' && hasMemberPermission(logged, 'approveRegistrations'));
+  if (!canApprove) {
+    return renderMyAreaTab();
+  }
+  const cfg = getSystemConfig();
+  const list = Array.isArray(state.pendingRegistrations) ? state.pendingRegistrations : [];
+  const inviteUrl = getPublicRegistrationInviteUrl();
+
+  return `
+    <div class="space-y-4 animate-view">
+      <!-- Breadcrumb & Cabeçalho -->
+      <div class="space-y-1.5">
+        <div class="flex items-center gap-1.5 text-[11px] font-medium text-slate-500">
+          <span>${escapeHTML(cfg.appName)}</span>
+          <i data-lucide="chevron-right" class="w-3 h-3"></i>
+          <span class="text-slate-300">Solicitações de Cadastro</span>
+        </div>
+
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h1 class="text-xl sm:text-2xl font-display font-extrabold text-white flex items-center gap-2.5">
+              <i data-lucide="user-plus" class="w-6 h-6 text-amber-400"></i>
+              <span>Solicitações de Cadastro (Lista de Espera)</span>
+            </h1>
+            <p class="text-xs text-slate-400 mt-0.5">
+              Aprove ou recuse novos voluntários que solicitaram entrada na equipe • ${list.length} aguardando aprovação
+            </p>
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onclick="copyRegistrationInviteLink()"
+              class="no-btn-scale inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold text-xs transition">
+              <i data-lucide="copy" class="w-3.5 h-3.5 text-cyan-400"></i>
+              <span>Copiar Link Cadastro</span>
+            </button>
+            <button
+              type="button"
+              onclick="shareRegistrationInviteWhatsApp()"
+              class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-extrabold text-xs shadow-sm transition">
+              <i data-lucide="send" class="w-3.5 h-3.5"></i>
+              <span>Enviar Link no WhatsApp</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Card Link Direto para Novos Voluntários -->
+      <div class="glass-panel rounded-2xl p-4 border border-cyan-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div class="min-w-0">
+          <div class="text-[11px] font-bold uppercase tracking-wider text-cyan-300">🔗 Link Direto de Solicitação de Cadastro</div>
+          <div class="text-xs font-mono text-slate-200 truncate mt-0.5">${escapeHTML(inviteUrl)}</div>
+        </div>
+        <button
+          type="button"
+          onclick="copyRegistrationInviteLink()"
+          class="no-btn-scale px-3.5 py-1.5 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 text-cyan-300 border border-cyan-500/35 text-xs font-bold shrink-0 transition">
+          Copiar Link
+        </button>
+      </div>
+
+      ${list.length > 0 ? renderPendingRegistrationsPanel() : `
+        <div class="glass-panel rounded-3xl p-10 text-center border border-slate-800 space-y-3">
+          <div class="w-14 h-14 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400 flex items-center justify-center mx-auto">
+            <i data-lucide="check-circle-2" class="w-7 h-7"></i>
+          </div>
+          <div>
+            <h3 class="text-base font-display font-extrabold text-white">Nenhuma solicitação pendente no momento</h3>
+            <p class="text-xs text-slate-400 max-w-md mx-auto mt-1">
+              Quando um novo voluntário preencher o formulário de cadastro, o nome, WhatsApp e funções escolhidas aparecerão aqui para você aprovar ou recusar.
+            </p>
+          </div>
+          <button
+            type="button"
+            onclick="shareRegistrationInviteWhatsApp()"
+            class="no-btn-scale inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition">
+            <i data-lucide="send" class="w-3.5 h-3.5"></i>
+            <span>Enviar Convite de Cadastro no WhatsApp</span>
+          </button>
+        </div>
+      `}
     </div>
   `;
 }
