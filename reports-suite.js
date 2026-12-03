@@ -10,8 +10,9 @@ function openPrintableReportHTML(title, subtitle, kpiCards, headers, rows) {
 <head>
   <meta charset="UTF-8" />
   <title>${escapeHTML(title)} — ${escapeHTML(cfg.appName || 'AD MÍDIA HUB')}</title>
+  <link href="https://fonts.googleapis.com/css2?family=Roboto:wght@400;500;700;900&display=swap" rel="stylesheet" />
   <style>
-    * { box-sizing: border-box; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+    * { box-sizing: border-box; font-family: 'Roboto', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; }
     body { margin: 24px; color: #0f172a; background: #fff; }
     .header { display: flex; justify-content: space-between; align-items: flex-end; border-bottom: 2px solid #0f172a; padding-bottom: 12px; margin-bottom: 16px; }
     .brand { font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.08em; color: #b45309; }
