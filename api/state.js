@@ -9,7 +9,7 @@
 // ============================================================================
 
 import { promises as fs } from 'node:fs';
-import { put, get } from '@vercel/blob';
+import { put, get, list } from '@vercel/blob';
 import { verifySessionToken } from './auth.js';
 
 const PASSWORD_MASK = '__PROTECTED__';
@@ -66,23 +66,56 @@ function isAllowedOrigin(origin) {
 // ----------------------------------------------------------------------------
 // 1. VERCEL BLOB STORAGE (PRIVATE STORE OFICIAL)
 // ----------------------------------------------------------------------------
-async function readFromVercelBlob() {
+async function readFromVercelBlobDetailed() {
+  let primaryErr = null;
   try {
     const result = await get(BLOB_PATHNAME, { access: 'private' });
-    if (!result || result.statusCode !== 200 || !result.stream) {
-      return null;
+    if (result && result.statusCode === 200 && result.stream) {
+      const text = await new Response(result.stream).text();
+      if (text) return { data: JSON.parse(text), notFound: false, error: null };
     }
-    const text = await new Response(result.stream).text();
-    if (!text) return null;
-    return JSON.parse(text);
   } catch (err) {
-    // 404 na primeira execução antes do primeiro POST
-    if (err && (err.status === 404 || String(err.message || '').toLowerCase().includes('not found'))) {
-      return null;
+    const msg = String(err?.message || err || '');
+    const is404 = err?.status === 404 || msg.toLowerCase().includes('not found') || err?.name === 'BlobNotFoundError';
+    if (is404) {
+      return { data: null, notFound: true, error: null };
     }
-    console.error('Erro ao ler Vercel Blob:', err);
-    return null;
+    primaryErr = `${err?.name || 'BlobError'}: ${msg}`.slice(0, 240);
+    console.error('Erro ao ler Vercel Blob (get):', err);
   }
+
+  // Fallback diagnóstico via list() + get(url) para detectar store suspensa/token/pathname
+  try {
+    const listed = await list({ prefix: 'ad-midia-hub', limit: 10 });
+    const blobs = Array.isArray(listed?.blobs) ? listed.blobs : [];
+    const match = blobs.find(b => b.pathname === BLOB_PATHNAME) || blobs.find(b => String(b.pathname || '').endsWith('.json'));
+    if (match && match.url) {
+      const retry = await get(match.url, { access: 'private' });
+      if (retry && retry.statusCode === 200 && retry.stream) {
+        const text = await new Response(retry.stream).text();
+        if (text) return { data: JSON.parse(text), notFound: false, error: null };
+      }
+    }
+    return {
+      data: null,
+      notFound: blobs.length === 0 && !primaryErr,
+      error: primaryErr || (blobs.length === 0 ? null : 'Blob listado mas leitura retornou vazio'),
+      blobsCount: blobs.length
+    };
+  } catch (listErr) {
+    const listMsg = `${listErr?.name || 'BlobListError'}: ${String(listErr?.message || listErr || '')}`.slice(0, 240);
+    console.error('Erro ao listar Vercel Blob:', listErr);
+    return {
+      data: null,
+      notFound: false,
+      error: primaryErr ? `${primaryErr} | ${listMsg}` : listMsg
+    };
+  }
+}
+
+async function readFromVercelBlob() {
+  const res = await readFromVercelBlobDetailed();
+  return res.data;
 }
 
 async function writeToVercelBlob(dataObj) {
@@ -254,10 +287,15 @@ export default async function handler(req, res) {
   if (req.method === 'GET') {
     try {
       if (hasBlobToken) {
-        const data = await readFromVercelBlob();
-        return res.status(200).json({
+        const blobRes = await readFromVercelBlobDetailed();
+        const data = blobRes.data;
+        const statusCode = blobRes.error ? 503 : 200;
+        return res.status(statusCode).json({
           ok: Boolean(data),
           data: sanitizeStateForClient(data, session) || null,
+          notFound: Boolean(blobRes.notFound),
+          blobError: blobRes.error || undefined,
+          blobsCount: typeof blobRes.blobsCount === 'number' ? blobRes.blobsCount : undefined,
           storageProvider: 'vercel-blob-private',
           passwordsVisible: Boolean(session && session.roleType === 'developer'),
           serverTime: new Date().toISOString()
@@ -329,7 +367,17 @@ export default async function handler(req, res) {
       // Ler estado atual para controle de versão otimista + trilha de auditoria
       let currentState = null;
       try {
-        if (hasBlobToken) currentState = await readFromVercelBlob();
+        if (hasBlobToken) {
+          const blobRes = await readFromVercelBlobDetailed();
+          if (blobRes.error && !blobRes.notFound) {
+            return res.status(503).json({
+              ok: false,
+              error: 'Armazenamento em nuvem temporariamente indisponível; gravação bloqueada para proteger os dados.',
+              blobError: blobRes.error
+            });
+          }
+          currentState = blobRes.data;
+        }
         else if (redisCfg) currentState = await readFromRedis(redisCfg);
         else if (ghCfg) currentState = await readFromGitHub(ghCfg);
         else currentState = await readFromTmp();

@@ -532,6 +532,8 @@ async function syncFromCloud(silent = false) {
   try {
     state.cloudSyncStatus = 'syncing';
     let cloudData = null;
+    let cloudNotFound = false;
+    let cloudBlobError = '';
 
     // Endpoint único 100% Vercel & GitHub (/api/state)
     try {
@@ -539,14 +541,17 @@ async function syncFromCloud(silent = false) {
         cache: 'no-store',
         headers: getAuthHeaders()
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (json && json.storageProvider) {
-          state.cloudStorageProvider = json.storageProvider;
-        }
-        if (json && json.ok && json.data) {
-          cloudData = json.data;
-        }
+      const json = await res.json().catch(() => null);
+      if (json && json.storageProvider) {
+        state.cloudStorageProvider = json.storageProvider;
+      }
+      if (json && json.blobError) {
+        cloudBlobError = String(json.blobError);
+      }
+      if (res.ok && json && json.ok && json.data) {
+        cloudData = json.data;
+      } else if (res.ok && json && json.notFound === true && !cloudBlobError) {
+        cloudNotFound = true;
       }
     } catch (_) {}
 
@@ -589,10 +594,21 @@ async function syncFromCloud(silent = false) {
       }
 
       if (!silent) showToast('Banco em nuvem Vercel sincronizado entre todos os aparelhos!', 'emerald');
-    } else {
+    } else if (cloudNotFound && !cloudBlobError && isPrivilegedUser(getLoggedInUser())) {
       await pushToCloud();
       const isLogged = Boolean(state.authEmail && getLoggedInUser());
       if (!silent || (isLogged && !isUserEditingForm())) renderApp();
+    } else {
+      state.cloudSyncStatus = 'local';
+      if (!silent) {
+        showToast(
+          cloudBlobError
+            ? `⚠️ Banco na nuvem temporariamente indisponível: ${cloudBlobError}`
+            : '⚠️ Não foi possível sincronizar com o banco na nuvem agora.',
+          'amber'
+        );
+        renderApp();
+      }
     }
   } catch (err) {
     state.cloudSyncStatus = 'local';

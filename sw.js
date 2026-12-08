@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v82-permissoes-antes-aprovar-cadastro';
+const CACHE_NAME = 'ad-midia-hub-cache-v83-protecao-sync-blob-vercel';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',
