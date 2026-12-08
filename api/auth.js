@@ -61,7 +61,11 @@ async function readCloudState() {
       if (resp.ok) {
         const json = await resp.json();
         if (json && json.result) {
-          return typeof json.result === 'string' ? JSON.parse(json.result) : json.result;
+          let val = json.result;
+          for (let i = 0; i < 3 && typeof val === 'string'; i++) {
+            try { val = JSON.parse(val); } catch (_) { break; }
+          }
+          if (val && typeof val === 'object') return val;
         }
       }
     } catch (_) {}

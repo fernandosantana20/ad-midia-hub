@@ -147,7 +147,15 @@ async function readFromRedis(cfg) {
   if (!resp.ok) return null;
   const json = await resp.json();
   if (!json || !json.result) return null;
-  return typeof json.result === 'string' ? JSON.parse(json.result) : json.result;
+  let val = json.result;
+  for (let i = 0; i < 3 && typeof val === 'string'; i++) {
+    try {
+      val = JSON.parse(val);
+    } catch (_) {
+      break;
+    }
+  }
+  return val && typeof val === 'object' ? val : null;
 }
 
 async function writeToRedis(cfg, dataObj) {
@@ -155,9 +163,9 @@ async function writeToRedis(cfg, dataObj) {
     method: 'POST',
     headers: {
       Authorization: `Bearer ${cfg.token}`,
-      'Content-Type': 'application/json'
+      'Content-Type': 'text/plain; charset=utf-8'
     },
-    body: JSON.stringify(JSON.stringify(dataObj))
+    body: JSON.stringify(dataObj)
   });
   return resp.ok;
 }
