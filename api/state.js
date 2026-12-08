@@ -395,14 +395,15 @@ export default async function handler(req, res) {
 
       const currentVersion = Number(currentState?.version) || 0;
       const expectedVersion = typeof body.expectedVersion === 'number' ? body.expectedVersion : null;
-      if (expectedVersion !== null && expectedVersion > 0 && currentVersion > expectedVersion && !body.forceOverwrite) {
+      // Bloqueia aparelhos em cache antigo (sem expectedVersion) ou defasados de sobrescreverem dados mais novos
+      if (currentVersion > 0 && !body.forceOverwrite && (expectedVersion === null || expectedVersion <= 0 || currentVersion > expectedVersion)) {
         return res.status(409).json({
           ok: false,
           conflict: true,
           currentVersion,
           updatedAt: currentState?.updatedAt || null,
           updatedBy: currentState?.updatedBy || 'outro usuário',
-          error: 'Conflito de versão: outro líder salvou alterações mais recentes.'
+          error: 'Conflito de versão: este aparelho está desatualizado. Sincronizando dados mais recentes...'
         });
       }
 
