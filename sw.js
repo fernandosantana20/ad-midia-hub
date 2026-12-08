@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v85-auto-recuperacao-backup-local';
+const CACHE_NAME = 'ad-midia-hub-cache-v86-protecao-edicoes-offline-e-backup';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

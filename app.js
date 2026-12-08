@@ -579,10 +579,33 @@ async function syncFromCloud(silent = false) {
         return;
       }
 
+      // Se este aparelho tem alterações locais pendentes (feitas enquanto o botão estava amarelo/offline),
+      // NUNCA sobrescreve silenciosamente — envia as alterações pendentes para a nuvem assim que reconectar!
+      const hasPendingLocal = (() => {
+        try { return localStorage.getItem('ad_midia_hub_unsynced_local') === '1'; } catch (_) { return false; }
+      })();
+      if (hasPendingLocal && isPrivilegedUser(getLoggedInUser())) {
+        state.cloudVersion = Number(cloudData.version) || state.cloudVersion || 0;
+        await pushToCloud(true);
+        showToast('✅ Alterações feitas offline foram sincronizadas com a nuvem!', 'emerald');
+        return;
+      }
+
       const remoteUpdatedAt = cloudData.updatedAt || '';
       const hasRemoteChange = !state.lastCloudUpdatedAt || !remoteUpdatedAt || remoteUpdatedAt !== state.lastCloudUpdatedAt;
 
       if (hasRemoteChange || !silent) {
+        // Salva snapshot automático de segurança antes de aplicar dados da nuvem
+        try {
+          if (Array.isArray(state.members) && state.members.length > 0) {
+            localStorage.setItem('ad_midia_hub_auto_backup_v1', JSON.stringify({
+              savedAt: new Date().toISOString(),
+              members: state.members,
+              schedules: state.schedules,
+              pendingRegistrations: state.pendingRegistrations || []
+            }));
+          }
+        } catch (_) {}
         if (Array.isArray(cloudData.roles) && cloudData.roles.length > 0) state.roles = cloudData.roles;
         if (Array.isArray(cloudData.members) && cloudData.members.length > 0) state.members = cloudData.members;
         if (Array.isArray(cloudData.schedules)) state.schedules = cloudData.schedules;
@@ -689,6 +712,13 @@ async function pushToCloud(forceOverwrite = false) {
   } catch (_) {}
 
   state.cloudSyncStatus = synced ? 'synced' : 'local';
+  try {
+    if (synced) {
+      localStorage.removeItem('ad_midia_hub_unsynced_local');
+    } else {
+      localStorage.setItem('ad_midia_hub_unsynced_local', '1');
+    }
+  } catch (_) {}
   if (!isUserEditingForm()) {
     renderApp();
   }
