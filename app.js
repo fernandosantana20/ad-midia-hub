@@ -556,6 +556,29 @@ async function syncFromCloud(silent = false) {
     } catch (_) {}
 
     if (cloudData) {
+      // Proteção de auto-recuperação na migração Blob -> Redis:
+      // Se este aparelho possui backup local mais completo (mais escalas, mais voluntários ou mais presenças)
+      // do que a carga inicial v1/v2 do Redis, restaura automaticamente os dados completos para a nuvem!
+      const cloudVer = Number(cloudData.version) || 0;
+      const localMembersCount = Array.isArray(state.members) ? state.members.length : 0;
+      const cloudMembersCount = Array.isArray(cloudData.members) ? cloudData.members.length : 0;
+      const localSchedulesCount = Array.isArray(state.schedules) ? state.schedules.length : 0;
+      const cloudSchedulesCount = Array.isArray(cloudData.schedules) ? cloudData.schedules.length : 0;
+      const countAtt = (arr) => (Array.isArray(arr) ? arr.reduce((sum, m) => sum + (Array.isArray(m.attendanceLogs) ? m.attendanceLogs.length : 0), 0) : 0);
+      const localAttCount = countAtt(state.members);
+      const cloudAttCount = countAtt(cloudData.members);
+
+      if (
+        cloudVer <= 2 &&
+        localMembersCount >= 35 &&
+        (localSchedulesCount > cloudSchedulesCount || localMembersCount > cloudMembersCount || localAttCount > cloudAttCount)
+      ) {
+        state.cloudVersion = cloudVer;
+        await pushToCloud(true);
+        showToast('✅ Dados mais completos deste aparelho foram restaurados na nuvem!', 'emerald');
+        return;
+      }
+
       const remoteUpdatedAt = cloudData.updatedAt || '';
       const hasRemoteChange = !state.lastCloudUpdatedAt || !remoteUpdatedAt || remoteUpdatedAt !== state.lastCloudUpdatedAt;
 
