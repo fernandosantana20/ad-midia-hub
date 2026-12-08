@@ -706,16 +706,24 @@ if (typeof window !== 'undefined' && typeof document !== 'undefined') {
       }
     });
   }
+  let _lastAutoSyncAt = 0;
+  const runThrottledSync = (minIntervalMs) => {
+    const now = Date.now();
+    if (now - _lastAutoSyncAt < minIntervalMs) return;
+    _lastAutoSyncAt = now;
+    syncFromCloud(true);
+  };
   if (typeof window.addEventListener === 'function') {
     window.addEventListener('focus', () => {
-      syncFromCloud(true);
+      runThrottledSync(45000);
     });
   }
+  // Polling econômico (3 minutos) para economizar operações na nuvem
   setInterval(() => {
     if (document.visibilityState === 'visible') {
-      syncFromCloud(true);
+      runThrottledSync(150000);
     }
-  }, 20000);
+  }, 180000);
 }
 
 // ============================================================================

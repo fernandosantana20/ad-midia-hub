@@ -47,7 +47,25 @@ function isAllowedOrigin(origin) {
   return false;
 }
 
+const REDIS_KEY = 'ad_midia_hub_cloud_state_v1';
+
 async function readCloudState() {
+  const redisUrl = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+  const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
+  if (redisUrl && redisToken) {
+    try {
+      const resp = await fetch(`${redisUrl.replace(/\/+$/, '')}/get/${encodeURIComponent(REDIS_KEY)}`, {
+        headers: { Authorization: `Bearer ${redisToken}` },
+        cache: 'no-store'
+      });
+      if (resp.ok) {
+        const json = await resp.json();
+        if (json && json.result) {
+          return typeof json.result === 'string' ? JSON.parse(json.result) : json.result;
+        }
+      }
+    } catch (_) {}
+  }
   if (!process.env.BLOB_READ_WRITE_TOKEN) return null;
   try {
     const result = await get(BLOB_PATHNAME, { access: 'private' });

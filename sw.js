@@ -2,7 +2,7 @@
 // AD MÍDIA HUB — SERVICE WORKER NETWORK-FIRST (PWA SEMPRE ATUALIZADO)
 // ============================================================================
 
-const CACHE_NAME = 'ad-midia-hub-cache-v83-protecao-sync-blob-vercel';
+const CACHE_NAME = 'ad-midia-hub-cache-v84-upstash-redis-prioritario-sync-economico';
 const ASSETS_TO_CACHE = [
   './',
   './index.html',

@@ -286,6 +286,19 @@ export default async function handler(req, res) {
   // 1. GET: Ler estado da nuvem (100% Vercel / GitHub)
   if (req.method === 'GET') {
     try {
+      // Prioridade 1: Upstash Redis / Vercel Marketplace KV (500k comandos/mes gratis)
+      if (redisCfg) {
+        const data = await readFromRedis(redisCfg);
+        return res.status(200).json({
+          ok: Boolean(data),
+          notFound: !data,
+          data: sanitizeStateForClient(data, session) || null,
+          storageProvider: 'vercel-upstash-redis',
+          passwordsVisible: Boolean(session && session.roleType === 'developer'),
+          serverTime: new Date().toISOString()
+        });
+      }
+
       if (hasBlobToken) {
         const blobRes = await readFromVercelBlobDetailed();
         const data = blobRes.data;
@@ -297,17 +310,6 @@ export default async function handler(req, res) {
           blobError: blobRes.error || undefined,
           blobsCount: typeof blobRes.blobsCount === 'number' ? blobRes.blobsCount : undefined,
           storageProvider: 'vercel-blob-private',
-          passwordsVisible: Boolean(session && session.roleType === 'developer'),
-          serverTime: new Date().toISOString()
-        });
-      }
-
-      if (redisCfg) {
-        const data = await readFromRedis(redisCfg);
-        return res.status(200).json({
-          ok: Boolean(data),
-          data: sanitizeStateForClient(data, session) || null,
-          storageProvider: 'vercel-upstash-redis',
           passwordsVisible: Boolean(session && session.roleType === 'developer'),
           serverTime: new Date().toISOString()
         });
@@ -367,7 +369,8 @@ export default async function handler(req, res) {
       // Ler estado atual para controle de versão otimista + trilha de auditoria
       let currentState = null;
       try {
-        if (hasBlobToken) {
+        if (redisCfg) currentState = await readFromRedis(redisCfg);
+        else if (hasBlobToken) {
           const blobRes = await readFromVercelBlobDetailed();
           if (blobRes.error && !blobRes.notFound) {
             return res.status(503).json({
@@ -378,7 +381,6 @@ export default async function handler(req, res) {
           }
           currentState = blobRes.data;
         }
-        else if (redisCfg) currentState = await readFromRedis(redisCfg);
         else if (ghCfg) currentState = await readFromGitHub(ghCfg);
         else currentState = await readFromTmp();
       } catch (_) {}
@@ -486,17 +488,6 @@ export default async function handler(req, res) {
         updatedBy: actor
       };
 
-      if (hasBlobToken) {
-        await writeToVercelBlob(payloadToSave);
-        return res.status(200).json({
-          ok: true,
-          storageProvider: 'vercel-blob-private',
-          version: nextVersion,
-          auditLog: nextAudit,
-          updatedAt: payloadToSave.updatedAt
-        });
-      }
-
       if (redisCfg) {
         const ok = await writeToRedis(redisCfg, payloadToSave);
         if (ok) {
@@ -508,6 +499,17 @@ export default async function handler(req, res) {
             updatedAt: payloadToSave.updatedAt
           });
         }
+      }
+
+      if (hasBlobToken) {
+        await writeToVercelBlob(payloadToSave);
+        return res.status(200).json({
+          ok: true,
+          storageProvider: 'vercel-blob-private',
+          version: nextVersion,
+          auditLog: nextAudit,
+          updatedAt: payloadToSave.updatedAt
+        });
       }
 
       if (ghCfg) {
