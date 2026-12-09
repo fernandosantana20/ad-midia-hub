@@ -11,6 +11,7 @@
 import { promises as fs } from 'node:fs';
 import { put, get, list } from '@vercel/blob';
 import { verifySessionToken } from './auth.js';
+import { getSupabaseConfig, readFullStateFromSupabase, writeFullStateToSupabase } from './_supabase.js';
 
 const PASSWORD_MASK = '__PROTECTED__';
 
@@ -286,15 +287,49 @@ export default async function handler(req, res) {
     return res.status(403).json({ ok: false, error: 'Origem não autorizada' });
   }
 
+  const sbCfg = getSupabaseConfig();
   const hasBlobToken = Boolean(process.env.BLOB_READ_WRITE_TOKEN);
   const redisCfg = getRedisConfig();
   const ghCfg = getGitHubConfig();
   const session = getSessionFromReq(req);
 
-  // 1. GET: Ler estado da nuvem (100% Vercel / GitHub)
+  // 1. GET: Ler estado da nuvem (Prioridade 1: Supabase PostgreSQL)
   if (req.method === 'GET') {
     try {
-      // Prioridade 1: Upstash Redis / Vercel Marketplace KV (500k comandos/mes gratis)
+      if (sbCfg) {
+        let data = await readFullStateFromSupabase(sbCfg);
+        // Auto-migração 100% na nuvem (Redis/Blob -> Supabase) na primeira leitura com banco vazio
+        if (!data) {
+          let legacy = null;
+          if (redisCfg) legacy = await readFromRedis(redisCfg);
+          if (!legacy && hasBlobToken) legacy = await readFromVercelBlob();
+          if (legacy && Array.isArray(legacy.members) && legacy.members.length > 0) {
+            await writeFullStateToSupabase(sbCfg, legacy);
+            data = await readFullStateFromSupabase(sbCfg);
+          }
+        }
+        return res.status(200).json({
+          ok: Boolean(data),
+          notFound: !data,
+          data: sanitizeStateForClient(data, session) || null,
+          storageProvider: 'supabase-postgres',
+          passwordsVisible: Boolean(session && session.roleType === 'developer'),
+          serverTime: new Date().toISOString()
+        });
+      }
+
+      // Prioridade 2: Upstash Redis / Vercel Marketplace KV (500k comandos/mes gratis)
+      if (sbCfg) {
+        await writeFullStateToSupabase(sbCfg, payloadToSave);
+        return res.status(200).json({
+          ok: true,
+          storageProvider: 'supabase-postgres',
+          version: nextVersion,
+          auditLog: nextAudit,
+          updatedAt: payloadToSave.updatedAt
+        });
+      }
+
       if (redisCfg) {
         const data = await readFromRedis(redisCfg);
         return res.status(200).json({
@@ -377,7 +412,8 @@ export default async function handler(req, res) {
       // Ler estado atual para controle de versão otimista + trilha de auditoria
       let currentState = null;
       try {
-        if (redisCfg) currentState = await readFromRedis(redisCfg);
+        if (sbCfg) currentState = await readFullStateFromSupabase(sbCfg);
+        else if (redisCfg) currentState = await readFromRedis(redisCfg);
         else if (hasBlobToken) {
           const blobRes = await readFromVercelBlobDetailed();
           if (blobRes.error && !blobRes.notFound) {
@@ -496,6 +532,17 @@ export default async function handler(req, res) {
         updatedAt: nowIso,
         updatedBy: actor
       };
+
+      if (sbCfg) {
+        await writeFullStateToSupabase(sbCfg, payloadToSave);
+        return res.status(200).json({
+          ok: true,
+          storageProvider: 'supabase-postgres',
+          version: nextVersion,
+          auditLog: nextAudit,
+          updatedAt: payloadToSave.updatedAt
+        });
+      }
 
       if (redisCfg) {
         const ok = await writeToRedis(redisCfg, payloadToSave);

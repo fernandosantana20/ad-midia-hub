@@ -5,6 +5,7 @@
 
 import crypto from 'node:crypto';
 import { get } from '@vercel/blob';
+import { getSupabaseConfig, readFullStateFromSupabase, verifyPasswordMatch } from './_supabase.js';
 
 const BLOB_PATHNAME = 'ad-midia-hub-state.json';
 
@@ -50,6 +51,15 @@ function isAllowedOrigin(origin) {
 const REDIS_KEY = 'ad_midia_hub_cloud_state_v1';
 
 async function readCloudState() {
+  const sbCfg = getSupabaseConfig();
+  if (sbCfg) {
+    try {
+      const sbData = await readFullStateFromSupabase(sbCfg);
+      if (sbData && typeof sbData === 'object') return sbData;
+    } catch (err) {
+      console.error('Erro ao ler estado do Supabase em /api/auth:', err);
+    }
+  }
   const redisUrl = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
   const redisToken = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
   if (redisUrl && redisToken) {
@@ -132,7 +142,7 @@ export default async function handler(req, res) {
 
     if (!viaGoogle) {
       const realPass = String(member.password || 'midia123').trim();
-      if (!password || password !== realPass) {
+      if (!password || !verifyPasswordMatch(password, realPass)) {
         return res.status(401).json({ ok: false, error: 'Senha incorreta' });
       }
     }

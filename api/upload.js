@@ -4,6 +4,7 @@
 // ============================================================================
 
 import { put, get } from '@vercel/blob';
+import { getSupabaseConfig, sbUploadMedia } from './_supabase.js';
 
 function isAllowedOrigin(origin) {
   if (!origin) return true;
@@ -51,11 +52,12 @@ export default async function handler(req, res) {
     }
   }
 
-  // POST /api/upload -> recebe { dataUrl, folder, filename } e salva no Vercel Blob
+  // POST /api/upload -> recebe { dataUrl, folder, filename } e salva no Supabase Storage (Prioridade 1) ou Vercel Blob
   if (req.method === 'POST') {
     try {
-      if (!hasBlobToken) {
-        return res.status(503).json({ ok: false, error: 'Vercel Blob indisponível' });
+      const sbCfg = getSupabaseConfig();
+      if (!sbCfg && !hasBlobToken) {
+        return res.status(503).json({ ok: false, error: 'Armazenamento de mídia indisponível' });
       }
       let body = req.body;
       if (typeof body === 'string') {
@@ -77,9 +79,20 @@ export default async function handler(req, res) {
 
       const folder = String(body?.folder || 'avatars').replace(/[^a-z0-9_-]/gi, '').slice(0, 24) || 'avatars';
       const safeName = String(body?.filename || `img_${Date.now()}`).replace(/[^a-z0-9_-]/gi, '').slice(0, 48) || `img_${Date.now()}`;
-      const pathname = `media/${folder}/${safeName}_${Date.now()}.${ext}`;
+      const pathname = `${folder}/${safeName}_${Date.now()}.${ext}`;
 
-      await put(pathname, buffer, {
+      if (sbCfg) {
+        const publicUrl = await sbUploadMedia(sbCfg, pathname, buffer, mimeType);
+        return res.status(200).json({
+          ok: true,
+          storageProvider: 'supabase-storage',
+          path: pathname,
+          url: publicUrl
+        });
+      }
+
+      const blobPathname = `media/${pathname}`;
+      await put(blobPathname, buffer, {
         access: 'private',
         addRandomSuffix: false,
         allowOverwrite: true,
@@ -89,8 +102,9 @@ export default async function handler(req, res) {
 
       return res.status(200).json({
         ok: true,
-        path: pathname,
-        url: `/api/upload?path=${encodeURIComponent(pathname)}`
+        storageProvider: 'vercel-blob',
+        path: blobPathname,
+        url: `/api/upload?path=${encodeURIComponent(blobPathname)}`
       });
     } catch (err) {
       console.error('Erro no upload de imagem para Vercel Blob:', err);
